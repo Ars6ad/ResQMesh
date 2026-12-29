@@ -21,8 +21,9 @@
   - Gradle Wrapper `9.2.0`, AGP `9.0.1` (built-in Kotlin `2.2.10`; do **not** apply `org.jetbrains.kotlin.android`), `compileSdk 36.1` (`buildToolsVersion 36.1.0`), `minSdk 24`, `targetSdk 36`, JDK 17 bytecode.
   - Compose BOM `2026.03.00`, `androidx.core:core-ktx:1.18.0`, `androidx.activity:activity-compose:1.13.1`, `androidx.lifecycle:lifecycle-runtime-compose:2.10.0`, `androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0` (pinned to `compileSdk 36.1` / AGP `9.0.1`; `core-ktx:1.20.0` and `lifecycle:2.11.1` require `compileSdk 37` + AGP `9.1.0`).
   - `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0`, `com.google.android.gms:play-services-nearby:19.3.0`.
+  - Phase 2 persistence: `androidx.room:room-runtime:2.8.4`, `androidx.room:room-ktx:2.8.4`, `ksp(androidx.room:room-compiler:2.8.4)` with KSP plugin `2.3.6` (decoupled KSP release with AGP `9.0.1` built-in Kotlin support; `2.2.10-2.0.2` hit `disallowKotlinSourceSets`), plus explicit `androidx.fragment:fragment:1.8.9` (overrides older transitive Fragment pulled by `play-services-nearby:19.3.0`).
   - Tests: `junit:junit:4.13.2`, `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0`.
-  - *(Coming in Phase 2–3: Room, WorkManager, Hilt if needed, Jetpack DataStore, `lazysodium-android:5.2.0@aar` + `jna:5.17.0@aar`, strict Canonical CBOR decoder.)*
+  - *(Coming in Phase 3–4: `lazysodium-android:5.2.0@aar` + `jna:5.17.0@aar`, strict Canonical CBOR decoder, Jetpack DataStore, WorkManager.)*
 - **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL 16+, `argon2-cffi`, `cbor2` (`canonical=True`), Redis (Roadmap).
 - **Dashboard (`dashboard/`):** React, TypeScript, Vite, Leaflet (`tile` URL configurable), CBOR strict encoder/decoder (evaluate `cborg` in Phase 3/5), `protomaps-leaflet` (Roadmap).
 - **Security / Quality:** `gitleaks` (CI secret scan), `k6` (Roadmap load tests), Semgrep / Trivy / CycloneDX SBOM (Roadmap).
