@@ -1,0 +1,96 @@
+; ResQMesh v1 Canonical CBOR (RFC 8949 Section 4.2.1) Payload Schemas
+; Outer binary headers (SOSFrame, ControlFrame) are defined in docs/PROTOCOL.md.
+; Strict decoder rules: definite lengths, sorted integer keys, shortest encodings,
+; reject floats, reject duplicate keys, reject unknown keys.
+
+sos-inner-fields = {
+  1: bstr .size 16,          ; incident_id (random 128-bit)
+  2: uint .ge 1,             ; seq (monotonic per incident)
+  3: sos-action,             ; action
+  4: bstr .size 16,          ; ack_token (random 128-bit unlinkable token)
+  5: sos-type,               ; sos_type
+  6: injury-level,           ; injury
+  7: 1..999,                   ; headcount (validated range)
+  ? 8: tstr .size (1..500),  ; optional UTF-8 text (hostile input)
+  ? 9: location-map,         ; optional GPS fix
+  10: int,                   ; exact_created_at (unrounded epoch seconds)
+  11: bool,                  ; clock_uncertain
+  12: bool,                  ; stale_keyset
+  13: bstr .size 32,         ; device_pubkey (Ed25519)
+  ? 14: bstr .size (1..512), ; optional device_cert (Post-MVP enrolment)
+  15: bstr .size 64,         ; sig (Ed25519 over outer fields + keys 1..14)
+}
+
+sos-action = &(new: 1, edit: 2, cancel: 3, safe: 4)
+
+sos-type = &(
+  trapped: 1,
+  medical: 2,
+  flood_water: 3,
+  fire: 4,
+  collapse: 5,
+  supplies: 6,
+  safe: 7,
+  other: 99,
+)
+
+injury-level = &(none: 0, minor: 1, severe: 2, unknown: 3)
+
+location-map = {
+  1: int,       ; lat_e7 (-900000000..900000000)
+  2: int,       ; lon_e7 (-1800000000..1800000000)
+  3: uint,      ; accuracy_m
+  4: uint,      ; age_sec
+}
+
+; --- ControlFrame signed_body payloads (key_id lives in outer header) ---
+
+alert-body = {
+  1: bstr .size 16,           ; msg_id
+  2: uint .ge 1,              ; alert_seq (monotonic per district)
+  3: alert-severity,          ; severity
+  4: int,                     ; created_at (epoch seconds)
+  5: int,                     ; expires_at (epoch seconds)
+  6: tstr .size (1..32),      ; district_code
+  7: tstr .size (2..8),       ; lang (BCP-47 tag: en, hi, te, ta, or)
+  8: tstr .size (1..120),     ; title
+  9: tstr .size (1..1000),    ; body
+  ? 10: uint .ge 1,           ; supersedes_seq
+}
+
+alert-severity = &(info: 1, advisory: 2, warning: 3, critical: 4)
+
+ack-body = {
+  1: bstr .size 16,           ; msg_id
+  2: bstr .size 16,           ; ack_token (matches SOSInnerPayload key 4)
+  3: ack-status,              ; status
+  4: uint .ge 1,              ; ack_seq (monotonic per ack_token)
+  5: int,                     ; issued_at (epoch seconds)
+  6: int,                     ; expires_at (epoch seconds)
+  ? 7: tstr .size (1..160),   ; optional short note
+}
+
+ack-status = &(
+  received: 3,
+  team_assigned: 4,
+  resolved: 5,
+  cancel_confirmed: 6,
+)
+
+keyset-body = {
+  1: bstr .size 16,           ; msg_id
+  2: uint .ge 1,              ; keyset_seq (strictly increasing globally)
+  3: int,                     ; issued_at (epoch seconds)
+  4: int,                     ; expires_at (epoch seconds)
+  5: [* district-key-entry],  ; active / overlapping district keys
+  6: [* bstr .size 8],        ; revoked_key_ids
+}
+
+district-key-entry = {
+  1: bstr .size 8,            ; key_id
+  2: bstr .size 32,           ; enc_x25519_pub
+  3: bstr .size 32,           ; sign_ed25519_pub
+  4: int,                     ; not_before (epoch seconds)
+  5: int,                     ; not_after (epoch seconds)
+  6: tstr .size (1..32),      ; district_code
+}
