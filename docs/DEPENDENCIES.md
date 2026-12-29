@@ -30,7 +30,10 @@
   - `fastapi==0.170.1`, `uvicorn==0.58.0`, `pydantic==2.14.4`, `sqlalchemy==2.0.59`, `alembic==1.20.1`, `psycopg[binary]==3.3.11`, `argon2-cffi==25.1.0`, `PyNaCl==1.6.2`, `httpx==0.29.0`, `pytest==9.2.0`.
   - Docker Compose target: `postgres:16-alpine` (non-root `resqmesh` user in `backend/Dockerfile`). Redis rate limits deferred to Roadmap R1.
   - *(Coming in Phase 5+: React dashboard with `libsodium-wrappers` Web Worker.)*
-- **Dashboard (`dashboard/`):** React, TypeScript, Vite, Leaflet (`tile` URL configurable), CBOR strict encoder/decoder (evaluate `cborg` in Phase 3/5), `protomaps-leaflet` (Roadmap).
+- **Dashboard (`dashboard/` — Phase 5 pinned in `dashboard/package.json` + `dashboard/package-lock.json`):**
+  - Runtime: `react@19.3.1`, `react-dom@19.3.1`, `leaflet@1.9.4` (direct ref wrapper; configurable `VITE_TILE_URL`, OSM attribution), `libsodium-wrappers@0.8.4` (inside ES module Web Worker; self-typed — deprecated `@types/libsodium-wrappers` removed).
+  - Dev/Build/Test: `vite@8.4.6`, `@vitejs/plugin-react@6.4.0`, `typescript@7.1.2`, `vitest@5.1.2`, `@types/leaflet@1.9.23`, `@types/node@26.6.12`, `@types/react@19.3.4`, `@types/react-dom@19.3.0`.
+  - `npm audit`: 0 vulnerabilities. *(Offline `.pmtiles` / `protomaps-leaflet` deferred to Roadmap R3.)*
 - **Security / Quality:** `gitleaks` (CI secret scan), `k6` (Roadmap load tests), Semgrep / Trivy / CycloneDX SBOM (Roadmap).
 
 ## 3. Android Permissions & Platform Matrix (API 24–37)

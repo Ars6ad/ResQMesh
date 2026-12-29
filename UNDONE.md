@@ -12,8 +12,12 @@ Short list of only what is **not done** or **not yet verified**. (Phase 3 is com
 - **Phase 2 (4 phones):** 3-hop relay `A → B → C → D` (**T2**), and measured delivery rate, hop delay, and battery use (**T6**). *(Two-phone Phase 2 checks were user-observed, not measured.)*
 - **Phase 3 (2 phones):** Valid Alert / Valid ACK; Forged Alert, Practice→Live, and Bad PoW rejections; Practice Mode isolation; Cancel during countdown. *(Only encrypted SOS relay `A → B` passed on 2 phones: PoW `74–87 ms`, HW Keystore `true`.)*
 
-## Phase 5 onwards (`docs/MVP_AND_ROADMAP.md`)
-- **Phase 5 — Dashboard (MVP, test data only):** React/TypeScript/Vite/Leaflet UI (configurable tile URL), `libsodium-wrappers` Web Worker decrypting synthetic test SOS only, ranked queue with rule reasons, incident detail, alert compose/sign, staff auth UI & authz tests.
+## Phase 5 (built, browser UI not yet manually verified)
+- **Manual browser click-through:** Running `npm run dev` against a live `uvicorn` backend in a browser (login cookie, Web Worker key unlock/wipe, Leaflet map tile rendering, live SSE updates, signing `ALERT`/`ACK` through the UI, and `DISTRICT_ADMIN` user list). *(Automated Vitest, TypeScript, Vite build, and Node↔FastAPI crypto interop checks passed.)*
+- **Session-only priority overrides:** Staff priority overrides in `IncidentDetail` stay in browser state only (not persisted server-side).
+- **Dashboard `alert_seq` persistence:** Resets to `1` on reload or tab change (keep strictly monotonic server/daemon tracking in Roadmap R1).
+
+## Phase 6 onwards (`docs/MVP_AND_ROADMAP.md`)
 - **Phase 6 — Hardening (Roadmap R1):** Local Control-Room Python Daemon (keys off browser; optional HSM/hardware key), mandatory WebAuthn/TOTP MFA + re-auth before signing, append-only hash-chained audit log + off-host checkpoint, team assignment workflow (`TEAM_ASSIGNED` / `RESOLVED` signed ACKs), SQLCipher on Android, fixed-size SOS padding buckets, signed `EDIT`/`CANCEL`/`I am safe` UX, Redis rate limits, progressive login delay + CAPTCHA, CDN/WAF/origin lockdown, online device enrolment cert + Play Integrity risk signal, OWASP ASVS L2 / MASVS audit, Semgrep/Trivy/CycloneDX SBOM.
 - **Phase 7 — AI Triage (Roadmap R2):** Licensed crisis datasets + labelled synthetic corpus (English, Hindi, Telugu, Tamil, Odia + romanised/code-mixed), holdout set, local quantized multilingual model (async; never lowers rule score), per-language precision/recall & critical recall report, model card.
 - **Phase 8 — Scale, Simulator & Observability (Roadmap R3):** Mesh simulator, k6 load tests (500 req/s, p95 < 500 ms, API-kill durability), 100k queued SOS dashboard test, Prometheus/OTel metrics/traces/alerts, backup + tested restore drill, Protomaps `.pmtiles` offline maps, Postgres partitioning if measured.
