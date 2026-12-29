@@ -191,6 +191,16 @@ def test_bad_pow_practice_unknown_version_and_oversized_rejected(env):
     assert body["rejected"] == 4
 
 
+def test_repeated_identical_rejections_in_one_batch_do_not_500(env):
+    """Regression test: repeated same reject reason in one batch with autoflush=False."""
+    client, _, _, _ = env
+    valid = bytearray(bytes.fromhex(VECTORS["sos"]["frame_hex"]))
+    bad_ver_b64 = base64.b64encode(bytes([0x7F]) + bytes(valid[1:])).decode()
+    r = client.post("/api/v1/gateway/upload", json={"frames_b64": [bad_ver_b64, bad_ver_b64, bad_ver_b64]})
+    assert r.status_code == 200, r.text
+    assert r.json()["rejected"] == 3
+
+
 def test_csrf_cross_district_isolation_and_roles(env):
     client, _, east_id, _ = env
     # Upload one EAST SOS and one WEST SOS

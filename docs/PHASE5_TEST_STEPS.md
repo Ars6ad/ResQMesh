@@ -28,7 +28,7 @@ What this verifies:
 Set-Location C:\PROJECTS\ResQmesh\backend
 $env:DATABASE_URL = "sqlite:///./resqmesh_dev.db"
 $env:SECURE_COOKIES = "false"   # plain HTTP localhost dev ONLY
-$env:ROOT_ED25519_PUB_HEX = "6834e3f45e1cc68b4475b74e8be3a7f5d5e1036ad6fc50b290b5db6c1a2e2071"
+$env:ROOT_ED25519_PUB_HEX = "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737"
 $env:SEED_ADMIN_EMAIL = "admin@resqmesh.local"
 $env:SEED_ADMIN_PASSWORD = "ReplaceWithLocalSyntheticPassword!123"
 

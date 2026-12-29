@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -16,9 +19,9 @@ from app.models import Base, District, StaffUser
 from app.proto import derive_key_id
 from app.security import hash_password
 
-# Public synthetic TEST-ONLY public keys (NOT private keys)
-TEST_ENC_PUB_HEX = "e45e66270e5f233f4d8b35e7f89614a441f964e24457b3b75f9c60072a6cf05d"
-TEST_SIGN_PUB_HEX = "08949e46f595460506cf40f8c0848a04d5a53370f6f51b71b1db38422b61b2f3"
+# Public synthetic TEST-ONLY public keys matching protocol/vectors/phase3_vectors.json (NOT private keys)
+TEST_ENC_PUB_HEX = "7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b14"
+TEST_SIGN_PUB_HEX = "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0"
 
 
 def main() -> None:

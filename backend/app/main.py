@@ -77,7 +77,14 @@ def _decode_frame_b64(raw_b64: str) -> bytes:
 
 
 def _inc_counter(db: Session, event_type: str, now_sec: int) -> None:
+    # Check db.new as well because SessionLocal runs with autoflush=False:
+    # repeated events in one upload batch would otherwise INSERT duplicate PKs.
     row = db.get(HealthCounter, event_type)
+    if row is None:
+        for obj in db.new:
+            if isinstance(obj, HealthCounter) and obj.event_type == event_type:
+                row = obj
+                break
     if row is None:
         db.add(HealthCounter(event_type=event_type, count=1, updated_at_sec=now_sec))
     else:
