@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  repo-hygiene:
+    name: Repository Hygiene Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Block committed keystores, env secrets, or raw private keys
+        run: |
+          set -euo pipefail
+          BAD=$(find . -not -path './.git/*' \( \
+            -name '*.jks' -o -name '*.keystore' -o -name '*.p12' \
+            -o -name '*.pem' -o -name '*.key' -o -name '.env' \
+          \))
+          if [ -n "$BAD" ]; then
+            echo "Forbidden secret/key files found:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "OK: no forbidden key/secret files found."
+
+      - name: Check required Phase 0 documentation exists
+        run: |
+          set -euo pipefail
+          for f in \
+            README.md \
+            SECURITY.md \
+            CONTRIBUTING.md \
+            docs/PROTOCOL.md \
+            docs/THREAT_MODEL.md \
+            docs/KNOWN_LIMITATIONS.md \
+            docs/MVP_AND_ROADMAP.md \
+            docs/DEPENDENCIES.md \
+            docs/PRIVACY_AND_DPDP.md \
+            protocol/schema.cddl
+          do
+            test -f "$f" || { echo "Missing required file: $f"; exit 1; }
+          done
+          echo "OK: all Phase 0 docs present."
+
+  # Uncomment and activate jobs as each phase lands:
+  # - android-build-test (Phase 1+): Gradle build, unit tests, release excludes debug blocklist, 16KB check
+  # - protocol-vectors (Phase 3+): Python + Kotlin + TypeScript cross-language vector verification
+  # - backend-test (Phase 4+): pytest, authz tests, attack tests, ruff, mypy
+  # - dashboard-test (Phase 5+): npm ci, tsc, eslint, vitest, build
+  # - security-sbom (Roadmap R1): Semgrep, Trivy container scan, CycloneDX SBOM
