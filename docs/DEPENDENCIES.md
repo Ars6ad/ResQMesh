@@ -1,0 +1,46 @@
+# Verified Dependencies, Maintenance Status & Android Permissions
+
+> **Phase 0 status:** Versions listed as **Verified** were checked against official documentation / release registries on **2026-12-29**. Versions marked **Pin at scaffold** will be checked and lockfile-pinned when that module is created in Phase 1+.
+
+---
+
+## 1. Core Libraries (Verified)
+
+| Module | Library | Version | Status / Maintenance | Caveats & Fallback |
+|---|---|---|---|---|
+| `android/` | `com.goterl:lazysodium-android` | `5.2.0@aar` | Community-maintained (May 2025 release; libsodium `1.0.20`, **16KB page aligned**). | **Requires `minSdk 24+`**. Wrap behind `CryptoProvider` interface; fallback is direct JNI over official libsodium `1.0.20`. |
+| `android/` | `net.java.dev.jna:jna` | `5.17.0@aar` | Actively maintained; pairs with lazysodium `5.2.0` for **16KB page alignment**. | Verify `libjnidispatch.so` & `libsodium.so` alignment via APK Analyzer / `readelf` in Phase 3. |
+| `android/` | `com.google.android.gms:play-services-nearby` | `19.3.0` | Google-maintained (pinned to `19.3.0` for Kotlin `2.2.10` / AGP `9.0.1`; `19.5.1` ships Kotlin `2.4.0` metadata). | **Requires Google Play Services.** `P2P_CLUSTER` practically caps at ~3–4 concurrent BT links; abstract behind `MeshTransport`. |
+| `android/` | `androidx.security:security-crypto` | **DO NOT USE** | **Officially deprecated** (`EncryptedSharedPreferences` / `EncryptedFile`). | Use direct Android Keystore AES-256-GCM wrapping + Jetpack DataStore (+ SQLCipher on Roadmap). |
+| `backend/` | `PyNaCl` | `1.6.2` | Maintained (Jan 2026); bundles libsodium `1.0.20-stable` (fixes `CVE-2025-69277`). | **Requires Python 3.9+**. Verify exact wheel availability on target Docker image. |
+| `dashboard/` | `libsodium-wrappers` | `0.8.x` line — **pin exact version & SRI/lockfile at scaffold** | Maintained (`crypto_box_seal` included in standard build; `-sumo` not needed). | Verify exact latest npm version & `npm audit` when scaffolding `dashboard/`. |
+
+## 2. Stack Libraries (Pinned at Phase 1 Android Scaffold)
+
+- **Android (`android/` — Phase 1 pinned in `android/gradle/libs.versions.toml`):**
+  - Gradle Wrapper `9.2.0`, AGP `9.0.1` (built-in Kotlin `2.2.10`; do **not** apply `org.jetbrains.kotlin.android`), `compileSdk 36.1` (`buildToolsVersion 36.1.0`), `minSdk 24`, `targetSdk 36`, JDK 17 bytecode.
+  - Compose BOM `2026.03.00`, `androidx.core:core-ktx:1.18.0`, `androidx.activity:activity-compose:1.13.1`, `androidx.lifecycle:lifecycle-runtime-compose:2.10.0`, `androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0` (pinned to `compileSdk 36.1` / AGP `9.0.1`; `core-ktx:1.20.0` and `lifecycle:2.11.1` require `compileSdk 37` + AGP `9.1.0`).
+  - `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0`, `com.google.android.gms:play-services-nearby:19.3.0`.
+  - Tests: `junit:junit:4.13.2`, `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0`.
+  - *(Coming in Phase 2–3: Room, WorkManager, Hilt if needed, Jetpack DataStore, `lazysodium-android:5.2.0@aar` + `jna:5.17.0@aar`, strict Canonical CBOR decoder.)*
+- **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL 16+, `argon2-cffi`, `cbor2` (`canonical=True`), Redis (Roadmap).
+- **Dashboard (`dashboard/`):** React, TypeScript, Vite, Leaflet (`tile` URL configurable), CBOR strict encoder/decoder (evaluate `cborg` in Phase 3/5), `protomaps-leaflet` (Roadmap).
+- **Security / Quality:** `gitleaks` (CI secret scan), `k6` (Roadmap load tests), Semgrep / Trivy / CycloneDX SBOM (Roadmap).
+
+## 3. Android Permissions & Platform Matrix (API 24–37)
+
+| Permission / Declaration | API Level | Why | Denied / Edge-Case Behaviour |
+|---|---|---|---|
+| `BLUETOOTH_SCAN` (`neverForLocation`), `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT` | 31+ | Nearby Connections discovery/connect without requiring GPS. | Mesh relay paused; explain clearly; SOS draft still saved locally with `112` button. |
+| `NEARBY_WIFI_DEVICES` (`neverForLocation`) | 33+ | Nearby Wi-Fi/LAN discovery without location tie-in. | Fall back / degrade gracefully; explain clearly. |
+| `BLUETOOTH`, `BLUETOOTH_ADMIN`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE`, `ACCESS_FINE_LOCATION` (maxSdk 32) | ≤ 30 / ≤ 32 | Legacy Nearby Connections prerequisites. | Prompt with rationale; explain BT scan requirement on older Android. |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | All | Attach GPS coordinates (accuracy + age) to user's **own** SOS only. | **Never block SOS.** Send with no-fix flag if denied or unavailable. |
+| `POST_NOTIFICATIONS` | 33+ | Show Emergency Mode notification & verified alerts. | FGS still runs on supported versions; warn user alerts may be missed silently. |
+| `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | 34+ | Explicit `android:foregroundServiceType="connectedDevice"` for mesh relay. | **Never mix `location` or `dataSync` here.** On Android 15+, `connectedDevice` is **not** blocked from `BOOT_COMPLETED`, but still catch `ForegroundServiceStartNotAllowedException` / `SecurityException` and show tap-to-resume notification. |
+| `ACCESS_LOCAL_NETWORK` | 37+ (Android 17+) | Future targetSdk 37 requirement for raw LAN/mDNS sockets. | Re-check `play-services-nearby` requirements before bumping `targetSdk` to 37. |
+
+## 4. Android 16KB Page Size Verification Plan (Phase 3)
+
+1. Run Android Studio **Build → Analyze APK** (or `llvm-readelf -l` on extracted `lib/arm64-v8a/*.so`).
+2. Confirm `libsodium.so` and `libjnidispatch.so` show `LOAD` segment alignment `0x4000` (16384 B).
+3. Test on a 16KB emulator system image if available.
