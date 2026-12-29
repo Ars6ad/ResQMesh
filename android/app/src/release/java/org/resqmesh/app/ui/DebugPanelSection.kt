@@ -29,4 +29,6 @@ fun DebugPanelSection(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onClearStorage: () -> Unit,
+    onSaveGatewayUrl: (String) -> Unit,
+    onSyncGatewayNow: () -> Unit,
 ) = Unit

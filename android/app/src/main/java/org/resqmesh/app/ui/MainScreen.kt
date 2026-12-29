@@ -97,6 +97,8 @@ fun MainScreen(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onClearStorage: () -> Unit,
+    onSaveGatewayUrl: (String) -> Unit,
+    onSyncGatewayNow: () -> Unit,
 ) {
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     val isRunning = state.engineStats.running
@@ -463,6 +465,8 @@ fun MainScreen(
                                 onExportCsv = onExportCsv,
                                 onExportJson = onExportJson,
                                 onClearStorage = onClearStorage,
+                                onSaveGatewayUrl = onSaveGatewayUrl,
+                                onSyncGatewayNow = onSyncGatewayNow,
                             )
                         }
 

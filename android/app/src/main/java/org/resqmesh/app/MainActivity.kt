@@ -80,6 +80,8 @@ class MainActivity : ComponentActivity() {
                     onExportCsv = { shareMetrics("csv", "text/csv") },
                     onExportJson = { shareMetrics("json", "application/json") },
                     onClearStorage = viewModel::clearStorageForTest,
+                    onSaveGatewayUrl = viewModel::saveGatewayUrl,
+                    onSyncGatewayNow = viewModel::syncGatewayNow,
                 )
             }
         }

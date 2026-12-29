@@ -18,8 +18,8 @@ android {
         applicationId = "org.resqmesh.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-phase3"
+        versionCode = 4
+        versionName = "0.4.0-phase4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.fragment)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation("${libs.lazysodium.android.get()}@aar")
     implementation("${libs.jna.get()}@aar")
     ksp(libs.androidx.room.compiler)

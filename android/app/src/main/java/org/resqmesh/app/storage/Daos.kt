@@ -41,6 +41,16 @@ interface RelayFrameDao {
     @Query("SELECT * FROM relay_frames WHERE domainTag = :domainTag AND partition = :partition")
     suspend fun getByPartition(domainTag: Int, partition: String): List<RelayFrameEntity>
 
+    @Query(
+        """
+        SELECT * FROM relay_frames
+        WHERE domainTag = :domainTag AND frameType = :frameType
+        ORDER BY localReceivedAtMs ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getByDomainAndType(domainTag: Int, frameType: Int, limit: Int): List<RelayFrameEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(entity: RelayFrameEntity): Long
 

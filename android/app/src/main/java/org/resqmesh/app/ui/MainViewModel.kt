@@ -16,7 +16,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.resqmesh.app.BuildConfig
 import org.resqmesh.app.ResQMeshApp
+import org.resqmesh.app.gateway.GatewaySyncWorker
+import org.resqmesh.app.gateway.GatewayUrlPolicy
 import org.resqmesh.app.mesh.MeshConstants
 import org.resqmesh.app.permissions.SosLocationHelper
 import org.resqmesh.app.protocol.InjuryLevel
@@ -56,6 +59,9 @@ data class Phase3UiState(
     val blockedPrefixes: Set<String> = emptySet(),
     val roleLabel: String = "A",
     val developerMode: Boolean = false,
+    val gatewayUrl: String = "",
+    val gatewayCursor: Long = 0L,
+    val gatewayBusy: Boolean = false,
 )
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -70,6 +76,8 @@ class MainViewModel(
         Phase3UiState(
             blockedPrefixes = app.peerBlocklist.blockedPrefixes.value,
             roleLabel = app.peerBlocklist.roleLabel.value,
+            gatewayUrl = app.gatewayPrefs.getBaseUrl(),
+            gatewayCursor = app.gatewayPrefs.getDownlinkCursor(),
         ),
     )
     val uiState: StateFlow<Phase3UiState> = _uiState.asStateFlow()
@@ -312,7 +320,61 @@ class MainViewModel(
         if (!app.peerBlocklist.isDebugEnabled) return
         viewModelScope.launch {
             app.repository.clearAllForTest()
-            _uiState.update { it.copy(statusNote = "Cleared Room tables and metrics.") }
+            app.gatewayPrefs.resetSyncState()
+            _uiState.update { it.copy(gatewayCursor = 0L, statusNote = "Cleared Room tables and metrics.") }
+        }
+    }
+
+    fun saveGatewayUrl(raw: String) {
+        if (!app.peerBlocklist.isDebugEnabled) return
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            app.gatewayPrefs.setBaseUrl("")
+            GatewaySyncWorker.cancelAll(app)
+            _uiState.update {
+                it.copy(gatewayUrl = "", gatewayCursor = 0L, statusNote = "Gateway sync turned off.")
+            }
+            return
+        }
+        val normalized = GatewayUrlPolicy.normalizeBaseUrl(trimmed, allowDebugLocalHttp = BuildConfig.DEBUG)
+        if (normalized == null) {
+            _uiState.update {
+                it.copy(
+                    statusNote = "Invalid URL. Use https:// (or http://127.0.0.1 / localhost / 10.0.2.2 in debug builds).",
+                )
+            }
+            return
+        }
+        app.gatewayPrefs.setBaseUrl(normalized)
+        GatewaySyncWorker.schedulePeriodic(app)
+        _uiState.update {
+            it.copy(
+                gatewayUrl = normalized,
+                gatewayCursor = app.gatewayPrefs.getDownlinkCursor(),
+                statusNote = "Saved gateway URL (periodic sync enabled while online).",
+            )
+        }
+    }
+
+    fun syncGatewayNow() {
+        if (!app.peerBlocklist.isDebugEnabled || _uiState.value.gatewayBusy) return
+        _uiState.update { it.copy(gatewayBusy = true, statusNote = "Syncing with gateway…") }
+        viewModelScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) { GatewaySyncWorker.performSync(app) }
+                val note = if (res.skippedReason != null) {
+                    "Gateway sync skipped: ${res.skippedReason}"
+                } else {
+                    "Gateway sync done — up acc:${res.uploadedAccepted} dup:${res.uploadedDuplicates} rej:${res.uploadedRejected}, down:${res.downlinkInjected} (cursor ${res.nextCursor})."
+                }
+                _uiState.update {
+                    it.copy(gatewayBusy = false, gatewayCursor = res.nextCursor, statusNote = note)
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(gatewayBusy = false, statusNote = "Gateway sync failed: ${e.message}")
+                }
+            }
         }
     }
 

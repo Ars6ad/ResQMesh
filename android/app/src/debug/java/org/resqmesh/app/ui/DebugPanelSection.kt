@@ -72,10 +72,13 @@ fun DebugPanelSection(
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onClearStorage: () -> Unit,
+    onSaveGatewayUrl: (String) -> Unit,
+    onSyncGatewayNow: () -> Unit,
 ) {
     if (!state.developerMode) return
 
     var manualPrefix by remember { mutableStateOf("") }
+    var gatewayInput by remember(state.gatewayUrl) { mutableStateOf(state.gatewayUrl) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFFECEFF1)),
@@ -138,6 +141,26 @@ fun DebugPanelSection(
                 OutlinedButton(onClick = onExportCsv) { Text("Export CSV") }
                 OutlinedButton(onClick = onExportJson) { Text("Export JSON") }
                 OutlinedButton(onClick = onClearStorage) { Text("Clear DB") }
+            }
+            Text("Phase 4 Gateway Sync (LIVE SOS only; off by default):", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = gatewayInput,
+                onValueChange = { gatewayInput = it.take(200) },
+                placeholder = { Text("http://127.0.0.1:8000 (adb reverse) or https://...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = "Cursor: ${state.gatewayCursor} • Status advances only after verified signed ACK",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF37474F),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { onSaveGatewayUrl(gatewayInput) }) { Text("Save URL") }
+                OutlinedButton(onClick = { gatewayInput = ""; onSaveGatewayUrl("") }) { Text("Disable") }
+                OutlinedButton(onClick = onSyncGatewayNow, enabled = !state.gatewayBusy && state.gatewayUrl.isNotEmpty()) {
+                    Text(if (state.gatewayBusy) "Syncing..." else "Sync Now")
+                }
             }
         }
     }

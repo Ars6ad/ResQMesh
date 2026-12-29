@@ -14,6 +14,7 @@ import org.resqmesh.app.crypto.CryptoProvider
 import org.resqmesh.app.crypto.DebugTestControlSigner
 import org.resqmesh.app.crypto.DebugTestControlSignerProvider
 import org.resqmesh.app.crypto.LazysodiumCryptoProvider
+import org.resqmesh.app.gateway.GatewayPrefs
 import org.resqmesh.app.mesh.RateLimiter
 import org.resqmesh.app.mesh.RelayIdRotator
 import org.resqmesh.app.protocol.DomainKeyRing
@@ -30,6 +31,8 @@ class ResQMeshApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var emergencyPrefs: EmergencyModePrefs
+        private set
+    lateinit var gatewayPrefs: GatewayPrefs
         private set
     lateinit var peerBlocklist: PeerBlocklist
         private set
@@ -55,6 +58,7 @@ class ResQMeshApp : Application() {
     override fun onCreate() {
         super.onCreate()
         emergencyPrefs = EmergencyModePrefs(this)
+        gatewayPrefs = GatewayPrefs(this)
         peerBlocklist = PeerBlocklistProvider.create(this)
         debugSigner = DebugTestControlSignerProvider.get()
         crypto = LazysodiumCryptoProvider(LazySodiumAndroid(SodiumAndroid()))

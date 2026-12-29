@@ -50,6 +50,10 @@ class RelayRepository(
         return frameDao.getForwardableByHashes(domainTag, hashes)
     }
 
+    /** Hard-coded LIVE-only selector so PRACTICE SOS frames can never leave the phone. */
+    suspend fun getLiveSosForGateway(limit: Int = 200): List<RelayFrameEntity> =
+        frameDao.getByDomainAndType(ResQMeshFrames.DOMAIN_LIVE, ResQMeshFrames.FRAME_SOS, limit)
+
     suspend fun storeOwnSos(
         domainTag: Int,
         built: ResQMeshFrames.BuiltSos,

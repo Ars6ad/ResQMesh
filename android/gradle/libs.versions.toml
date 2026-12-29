@@ -13,6 +13,7 @@ fragment = "1.8.9"
 lazysodium = "5.2.0"
 jna = "5.17.0"
 resourceLoader = "2.0.2"
+work = "2.12.0"
 junit = "4.13.2"
 
 [libraries]
@@ -37,6 +38,7 @@ lazysodium-android = { group = "com.goterl", name = "lazysodium-android", versio
 lazysodium-java = { group = "com.goterl", name = "lazysodium-java", version.ref = "lazysodium" }
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 resource-loader = { group = "com.goterl", name = "resource-loader", version.ref = "resourceLoader" }
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

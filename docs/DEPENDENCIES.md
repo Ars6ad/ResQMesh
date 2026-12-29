@@ -23,10 +23,13 @@
   - `org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0`, `com.google.android.gms:play-services-nearby:19.3.0`.
   - Phase 2 persistence: `androidx.room:room-runtime:2.8.4`, `androidx.room:room-ktx:2.8.4`, `ksp(androidx.room:room-compiler:2.8.4)` with KSP plugin `2.3.6` (decoupled KSP release with AGP `9.0.1` built-in Kotlin support; `2.2.10-2.0.2` hit `disallowKotlinSourceSets`), plus explicit `androidx.fragment:fragment:1.8.9` (overrides older transitive Fragment pulled by `play-services-nearby:19.3.0`).
   - Phase 3 crypto: `com.goterl:lazysodium-android:5.2.0@aar` + `net.java.dev.jna:jna:5.17.0@aar` (16KB page aligned); test-only `com.goterl:lazysodium-java:5.2.0` + `com.goterl:resource-loader:2.0.2` for JVM vector verification on Windows.
+  - Phase 4 gateway sync: `androidx.work:work-runtime-ktx:2.12.0` (released Sept 2026; requires `minSdk 24+`, matching our `minSdk = 24`); HTTP client uses built-in `HttpURLConnection` (no extra HTTP library).
   - Cross-language vector tooling (`protocol/`): `PyNaCl==1.6.2` (Python `3.12` venv), `libsodium-wrappers@0.8.4` (Node `v24.13.0`).
   - Tests: `junit:junit:4.13.2`, `org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0`.
-  - *(Coming in Phase 4+: WorkManager, FastAPI backend, React dashboard.)*
-- **Backend (`backend/`):** Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.x, Alembic, PostgreSQL 16+, `argon2-cffi`, `cbor2` (`canonical=True`), Redis (Roadmap).
+- **Backend (`backend/` — Phase 4 pinned in `backend/requirements.txt`, Python `3.12.10` venv):**
+  - `fastapi==0.170.1`, `uvicorn==0.58.0`, `pydantic==2.14.4`, `sqlalchemy==2.0.59`, `alembic==1.20.1`, `psycopg[binary]==3.3.11`, `argon2-cffi==25.1.0`, `PyNaCl==1.6.2`, `httpx==0.29.0`, `pytest==9.2.0`.
+  - Docker Compose target: `postgres:16-alpine` (non-root `resqmesh` user in `backend/Dockerfile`). Redis rate limits deferred to Roadmap R1.
+  - *(Coming in Phase 5+: React dashboard with `libsodium-wrappers` Web Worker.)*
 - **Dashboard (`dashboard/`):** React, TypeScript, Vite, Leaflet (`tile` URL configurable), CBOR strict encoder/decoder (evaluate `cborg` in Phase 3/5), `protomaps-leaflet` (Roadmap).
 - **Security / Quality:** `gitleaks` (CI secret scan), `k6` (Roadmap load tests), Semgrep / Trivy / CycloneDX SBOM (Roadmap).
 
@@ -40,6 +43,7 @@
 | `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` | All | Attach GPS coordinates (accuracy + age) to user's **own** SOS only. | **Never block SOS.** Send with no-fix flag if denied or unavailable. |
 | `POST_NOTIFICATIONS` | 33+ | Show Emergency Mode notification & verified alerts. | FGS still runs on supported versions; warn user alerts may be missed silently. |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_CONNECTED_DEVICE` | 34+ | Explicit `android:foregroundServiceType="connectedDevice"` for mesh relay. | **Never mix `location` or `dataSync` here.** On Android 15+, `connectedDevice` is **not** blocked from `BOOT_COMPLETED`, but still catch `ForegroundServiceStartNotAllowedException` / `SecurityException` and show tap-to-resume notification. |
+| `INTERNET` + `ACCESS_NETWORK_STATE` | All (install-time) | Optional Phase 4 gateway sync (`WorkManager` `NetworkType.CONNECTED`). | Disabled (empty URL) by default; `network_security_config.xml` blocks cleartext HTTP in release builds (HTTPS only; loopback/emulator HTTP allowed in debug only). |
 | `ACCESS_LOCAL_NETWORK` | 37+ (Android 17+) | Future targetSdk 37 requirement for raw LAN/mDNS sockets. | Re-check `play-services-nearby` requirements before bumping `targetSdk` to 37. |
 
 ## 4. Android 16KB Page Size Verification Plan (Phase 3)
