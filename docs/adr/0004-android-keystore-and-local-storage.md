@@ -1,6 +1,6 @@
 # ADR-0004: Android Key Wrapping & Local Storage (Replacing Deprecated `security-crypto`)
 
-- **Status:** Accepted (Phase 0 Draft)
+- **Status:** Accepted (Updated post-Phase 6 to match actual code — see `docs/GATE_STATUS.md`)
 - **Date:** 2026-12-29
 
 ## Context
@@ -10,9 +10,9 @@ Many older Android tutorials recommend `androidx.security:security-crypto` (`Enc
 ## Decision
 
 - **Do not use `androidx.security:security-crypto`.**
-- Wrap the device's libsodium Ed25519 signing private key using a **direct Android Keystore AES-256-GCM key** (falling back to software-backed Keystore if StrongBox/TEE is unavailable on older hardware, flagged in telemetry/diagnostics). Store the wrapped ciphertext + IV in Jetpack DataStore (async off main thread).
-- Store queued mesh envelopes in **Room** (relayed `SOSFrame`s are already ciphertext blobs).
-- **Roadmap:** Encrypt the local Room DB using **SQLCipher** (passphrase wrapped by the Keystore key) to protect user-owned drafts, `ack_token`s, and verified alert inbox at rest on stolen phones.
+- Wrap the device's libsodium Ed25519 signing private key using a **direct Android Keystore AES-256-GCM key** (falling back to software-backed Keystore if StrongBox/TEE is unavailable on older hardware, flagged in telemetry/diagnostics). The current implementation (`AndroidKeystoreKeyVault.kt`) stores the wrapped ciphertext + IV in **`SharedPreferences("resqmesh_wrapped_keys", MODE_PRIVATE)`** *(migrating to Jetpack DataStore is not built yet)*.
+- Store queued mesh envelopes in **Room** (`resqmesh_phase2.db`, standard unencrypted app-private SQLite; relayed `SOSFrame`s are already ciphertext blobs).
+- **Not built (Roadmap):** Encrypting the local Room DB using **SQLCipher** (passphrase wrapped by the Keystore key) to protect user-owned drafts, `ack_token`s, and verified alert inbox at rest on stolen phones is **not built**.
 
 ## Trade-offs
 

@@ -1,6 +1,6 @@
 # Known Limitations & 24-Hour MVP Gaps
 
-> ResQMesh is honest about what it does **not** do and what is deferred. Never present an unverified or deferred control as complete.
+> ResQMesh is honest about what it does **not** do and what is deferred. Never present an unverified or deferred control as complete. **For current post-Phase 6 item-by-item status, see [`GATE_STATUS.md`](GATE_STATUS.md).**
 
 ---
 
@@ -8,19 +8,19 @@
 
 These items are **explicitly out of the 24-hour MVP** and listed here so nobody mistakes the MVP for production-ready software:
 
-| Gap | 24-Hour MVP State | Risk / Impact | Roadmap Target |
+| Gap | Status (MVP vs Post-Phase 6) | Risk / Impact | Roadmap Target |
 |---|---|---|---|
-| **Browser-side decryption** | District private key is unlocked in the browser (`libsodium-wrappers` Web Worker) using **synthetic test data only**. | XSS, malicious extensions, or compromised server JS exposes the district private key and enables alert forgery. **Do NOT use real victim data.** | Move decryption, caching, triage, and signing to a separate **local Control-Room Python Daemon** (+ optional hardware key/HSM). |
-| **No separate control-room daemon** | Triage runs as simple client-side rules in browser or basic backend test fixture only. | No isolated signing process or local encrypted SQLite/SQLCipher cache; larger blast radius. | Stage R1 / R2: dedicated local Python daemon (`triage/`). |
-| **No staff MFA** | Password-only login (Argon2id + `Secure`/`HttpOnly`/`SameSite=Strict` cookie + CSRF + RBAC). | A phished or leaked staff password grants full district access until revoked. | Stage R1: mandatory WebAuthn / TOTP MFA + re-auth before signing alerts + progressive delay / CAPTCHA. |
-| **No tamper-evident audit chain** | Basic mutable request/action logs (or omitted in MVP core). | A DB admin or attacker with DB write access could modify/delete history undetected. | Stage R1: append-only hash-chained audit log + off-host signed root checkpoint. |
-| **No team assignment workflow** | Status updates limited to basic intake/acknowledged view (no responder team roster or dispatch assignment). | Cannot track rescue teams or emit signed `TEAM_ASSIGNED` ACKs. | Stage R1: team assignment CRUD + signed `ACK` status 4/5. |
-| **No SQLCipher on Android** | Room stores relayed ciphertext blobs; user's own SOS drafts/alerts/tokens are in standard app-private Room storage. | Physical access to an unlocked/rooted stolen phone exposes the user's own SOS drafts and alert inbox. | Stage R1: SQLCipher encrypted DB with Android Keystore-wrapped passphrase. |
-| **No fixed-size SOS padding buckets** | `sealed_payload` length reflects approximate inner message size. | Passive observers can estimate message length or presence of optional fields. | Stage R1: pad inner CBOR to 512 / 1024 / 2048 B buckets before sealing. |
-| **No Redis rate limits / WAF / Play Integrity** | Basic in-process/FastAPI limits only; no online device enrolment cert. | Vulnerable to distributed API abuse and un-enrolled fake SOS spam in public deployment. | Stage R1: Redis distributed rate limits, CDN/WAF, origin lockdown, enrolment cert + Play Integrity risk signal. |
-| **No AI triage model** | Deterministic rule-based scoring only (or manual review in MVP). | Misses nuanced phrasing, code-mixed/romanised Indic text. | Stage R2: local quantized multilingual model (async; never lowers rule score). |
-| **English-only UI in MVP** | String resources structured for i18n, English strings populated first. | Non-English speakers cannot use MVP directly. | Stage R4: Hindi, Telugu, Tamil, Odia translations (human-reviewed). |
-| **No edit/cancel / "I am safe" polish** | Core SOS send + alert inbox first; protocol supports actions 1–4. | Cannot edit/cancel live during 24h demo unless added later. | Stage R1: full signed `EDIT` / `CANCEL` / `SAFE` UX. |
+| **Browser-side decryption** | MVP uses `libsodium-wrappers` Web Worker (**synthetic test data only**). Phase 6 added optional `triage/daemon.py` (keys off browser; live browser click-through pending). | Browser mode exposes keys to XSS/extensions. **Do NOT use real victim data.** | Make Local Daemon mandatory + optional HSM/YubiKey. |
+| **No separate daemon cache / AI triage** | `triage/daemon.py` decrypts & scores with rules in RAM only (no encrypted SQLite/SQLCipher cache, no ML model). | Larger attack surface if daemon restarts; rules miss Indic/code-mixed nuance. | Phase 7 (AI triage). |
+| **WebAuthn MFA missing** | Phase 6 added **TOTP MFA** (RFC 6238) + control re-auth (`REQUIRE_MFA=true` in Compose; `false` in local dev DB). WebAuthn passkeys are **not built**. | Phished password + OTP still possible without phishing-resistant WebAuthn. | Post-Phase 6 / R1 follow-up. |
+| **No off-host audit checkpoint** | Phase 6 added BLAKE2b hash-chained `audit_logs` + `/api/v1/audit/verify`. Off-host signed root checkpoint is **not built**. | Full DB rewrite from seq 1 could recompute a valid local chain. | Post-Phase 6 / R1 follow-up. |
+| **Team assignment (backend/UI only)** | Phase 6 added `rescue_teams` + `incident_assignments` + signed ACK `4`/`5` (automated-tested; not yet verified on real phones). | End-to-end phone receipt of status `4`/`5` unconfirmed. | Phone verification. |
+| **No SQLCipher on Android** | **Not built.** Room (`resqmesh_phase2.db`) is standard unencrypted app-private SQLite; Keystore wraps only the Ed25519 seed in `SharedPreferences`. | Unlocked/rooted stolen phone exposes own SOS drafts and alert inbox. | R1 follow-up. |
+| **No default padding on legacy vectors** | Phase 6 added optional CBOR key `16` (`512/1024/2048 B` buckets), tested in Python & Kotlin; unpadded Phase 3 vectors remain valid. | Legacy unpadded frames leak approximate length. | Keep padding enabled by default. |
+| **No live Redis / real CAPTCHA / WAF / Play Integrity** | In-memory rate limits + fail-closed CAPTCHA hook + `RedisRateLimiter` adapter exist. **Live Redis, Turnstile/hCaptcha, WAF/CDN, enrolment cert & Play Integrity are not built / not connected.** | Vulnerable to distributed abuse in public deployment. | R1 follow-up + cloud hosting. |
+| **No AI triage model** | Deterministic rule-based scoring only. | Misses nuanced phrasing, code-mixed/romanised Indic text. | Phase 7 (R2). |
+| **English-only UI** | String resources structured for i18n, English strings only. | Non-English speakers cannot use app directly. | Phase 9 (R4). |
+| **No signed `EDIT` / `CANCEL` UI** | Protocol supports actions `1–4` and `"I am safe"` (`4`) button is wired (untested on phone); full `EDIT`/`CANCEL` UI is **not built**. | Cannot edit/cancel sent SOS from UI yet. | R1 follow-up. |
 
 ---
 

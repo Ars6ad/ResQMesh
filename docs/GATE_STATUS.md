@@ -10,7 +10,9 @@
 - **Backend + Local Daemon (`pytest backend/tests triage/tests`):** **11/11 PASS** (`4.97s`). *(1 non-blocking `StarletteDeprecationWarning` for `httpx` vs `httpx2`.)*
 - **Dashboard (`npm run typecheck`, `npm test`, `npm run build`):** **0 TS errors**, **10/10 Vitest PASS**, Vite build **PASS** (`324 ms`).
 - **Android (`./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`):** **32/32 JVM unit tests PASS**, release DEX & XML clean (last built at Phase 6 commit `bc48784`; no Kotlin files changed since).
-- **GitHub Actions CI (`0d1e25c`, run `52601918331`):** **7/7 jobs `completed success`** (`Backend & Local Daemon Tests`, `Dashboard Typecheck, Tests & Build`, `Android Unit Tests & Release Build`, `Secret Scan (gitleaks)`, `Protocol Vectors (Python + TS)`, `Security Audits & CycloneDX SBOM`, `Repository Hygiene Check`).
+- **GitHub Actions CI (`4b139c6`, run `52603336866`):** **7/7 jobs `completed success`** (`Backend & Local Daemon Tests`, `Dashboard Typecheck, Tests & Build`, `Android Unit Tests & Release Build`, `Secret Scan (gitleaks)`, `Protocol Vectors (Python + TS)`, `Security Audits & CycloneDX SBOM`, `Repository Hygiene Check`).
+- **Live 3-server HTTP proxy E2E (`Vite 5173` ↔ `FastAPI 8000` ↔ `Local Daemon 8090`):** **PASS** (daemon health, encrypted key bundle init/unlock, login, fetch 5 SOS, daemon decrypt 5/5 with `exact_created_at_sec`/`clock_uncertain`/`stale_keyset`/`device_pubkey_hex`/rule score, lock, logout).
+- **Real Chrome browser click-through:** **Blocked / not executed** — Chrome remote debugging (`chrome://inspect/#remote-debugging`, `DevToolsActivePort`) is not enabled on this machine. Manual browser steps are ready against the running servers.
 
 ---
 
@@ -65,7 +67,7 @@
 ## Phase 6 — Security Hardening (Item-by-Item Check)
 | Item | Status | Evidence / Notes |
 |---|---|---|
-| **Local Control-Room Python Daemon** (`triage/daemon.py`) | **Passed in automated tests** | Encrypted Argon2id+secretbox bundle on disk, loopback host guard, `X-Daemon-Token`, RAM wipe on lock, decrypt/score/sign ALERT & ACK, bad-PoW & Practice rejected (`test_daemon.py` PASS). Wired to dashboard (`daemonClient.ts`, Vite `/daemon` proxy, `KeyUnlockBar.tsx`); live browser daemon flow not yet clicked through. |
+| **Local Control-Room Python Daemon** (`triage/daemon.py`) | **Passed in automated tests** | Encrypted Argon2id+secretbox bundle on disk, loopback host guard, `X-Daemon-Token`, RAM wipe on lock, decrypt/score/sign ALERT & ACK, bad-PoW & Practice rejected (`test_daemon.py` PASS). Live `Vite /daemon` ↔ `FastAPI` ↔ `Daemon` HTTP E2E passed (`5/5` SOS decrypted with `exact_created_at_sec`/`clock_uncertain`/`stale_keyset`/`device_pubkey_hex`). Real Chrome UI click-through blocked by disabled Chrome remote debugging. |
 | **MFA (TOTP RFC 6238 + control re-auth)** | **Passed in automated tests** | `mfa.py`, `REQUIRE_MFA=true` gate, replay blocking, `X-Reauth-TOTP` on `POST /api/v1/control`, enroll/confirm UI (`HealthPanel.tsx`), TOTP login & Alert/ACK re-auth inputs wired (`AlertComposer.tsx` bug fixed in this pass). **WebAuthn passkeys: Not built.** |
 | **Audit chain** (append-only BLAKE2b hash chain) | **Passed in automated tests** | `audit.py`, `/api/v1/audit`, `/api/v1/audit/verify` detects direct DB tamper (`broken_seq=1`), non-admin blocked (`403`), UI panel wired. **Off-host signed root checkpoint: Not built.** |
 | **Team assignment** | **Passed in automated tests** | `rescue_teams` & `incident_assignments`, admin-only team creation (`403` for dispatcher), cross-district assignment blocked (`404`), audited, UI wired + signed `TEAM_ASSIGNED` (`4`) / `RESOLVED` (`5`) ACKs. |

@@ -318,6 +318,10 @@ def create_daemon_app(
                         "injury": int(inner[6]),
                         "headcount": int(inner[7]),
                         "text": str(inner.get(8, "") or ""),
+                        "exact_created_at_sec": int(inner[10]),
+                        "clock_uncertain": bool(inner[11]),
+                        "stale_keyset": bool(inner[12]),
+                        "device_pubkey_hex": inner[13].hex(),
                         "location": (
                             {
                                 "lat": loc[1] / 1e7,

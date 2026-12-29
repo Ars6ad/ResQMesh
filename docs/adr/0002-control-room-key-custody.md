@@ -1,6 +1,6 @@
 # ADR-0002: Control-Room Key Custody (MVP Browser vs Roadmap Daemon)
 
-- **Status:** Accepted (Phase 0 Draft — split into 24h MVP & Roadmap)
+- **Status:** Accepted (Phase 0 base; `triage/daemon.py` core added in Phase 6 — see `docs/GATE_STATUS.md`)
 - **Date:** 2026-12-29
 
 ## Context

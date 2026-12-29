@@ -2,7 +2,7 @@
 
 Offline-tolerant emergency SOS and verified disaster-alert mesh for Android, paired with a FastAPI relay backend and React control-room dashboard.
 
-> **Status: Phase 0 (Design & Specification — awaiting approval).** No application code has been written yet.
+> **Status: Phases 0–6 core built (synthetic data only; Phases 7–10 not started).** See [`docs/GATE_STATUS.md`](docs/GATE_STATUS.md) and [`UNDONE.md`](UNDONE.md) for the exact item-by-item breakdown of what passed on real phones, passed in automated tests, is built but not connected, or is **not built** (e.g., SQLCipher, WAF/CDN, WebAuthn, Play Integrity, live Redis, Postgres/Docker runtime).
 >
 > **Safety notice:** ResQMesh is a best-effort research/portfolio project using **synthetic data only**. It is **not** a replacement for official emergency services — in India, always call **112** when reachable. Never imply help is dispatched until a verified signed `ACK` arrives.
 
@@ -44,15 +44,18 @@ flowchart LR
 
 | Path | Purpose |
 |---|---|
-| `android/` | Android app (Kotlin, Compose, Nearby Connections, Lazysodium) — Phase 1+ |
-| `backend/` | FastAPI + PostgreSQL API (ciphertext-only storage) — Phase 4+ |
-| `dashboard/` | React + TypeScript + Vite + Leaflet dashboard — Phase 5+ |
-| `triage/` | Local Control-Room Python Daemon & AI triage — Roadmap |
+| `android/` | Android app (Kotlin, Compose, Nearby Connections, Room, Lazysodium, WorkManager) — Phases 1–4, partial Phase 6 (`I am safe`, padding; **no SQLCipher**) |
+| `backend/` | FastAPI + SQLAlchemy/Alembic API (ciphertext-only, TOTP MFA, audit chain, teams, in-memory rate limits + Redis adapter) — Phases 4 & 6 |
+| `dashboard/` | React + TypeScript + Vite + Leaflet dashboard (Web Worker or optional Local Daemon mode) — Phases 5 & 6 |
+| `triage/` | Local Control-Room Python Daemon (`daemon.py` key custody/decrypt/sign; **AI triage not started**) — Phase 6 |
 | `protocol/` | [`schema.cddl`](protocol/schema.cddl) and cross-language [`vectors/`](protocol/vectors/README.md) |
-| `infra/` | Docker Compose, deployment configs — Phase 4+ |
-| `docs/` | All specs, ADRs, threat model, wireframes, roadmap |
+| `infra/` | Docker Compose & Dockerfile (**not executed locally; Docker/Postgres not installed**) |
+| `docs/` | Specs, ADRs, threat model, wireframes, roadmap, [`GATE_STATUS.md`](docs/GATE_STATUS.md) |
 
-## Phase 0 Documentation
+## Documentation
+
+- [`docs/GATE_STATUS.md`](docs/GATE_STATUS.md) — Current honest status across Phases 2–6
+- [`UNDONE.md`](UNDONE.md) — Short list of remaining unverified and unbuilt items
 
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — Wire format, crypto, dedup, PoW, clocks, eviction, key lifecycle
 - [`protocol/schema.cddl`](protocol/schema.cddl) — Formal Canonical CBOR payload schemas

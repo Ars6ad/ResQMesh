@@ -1,6 +1,6 @@
 # Security Policy
 
-> **Project status:** Phase 0 (design & specification). ResQMesh is a portfolio/research project built with synthetic data only. It is **not** deployed for real emergency response and must **not** be relied upon in place of official emergency services (call **112** in India).
+> **Project status:** Phases 0–6 core built (synthetic data only; not production-deployed). See [`docs/GATE_STATUS.md`](docs/GATE_STATUS.md) for what is **not built** (e.g., SQLCipher, WAF/CDN, WebAuthn, Play Integrity, live Redis, off-host audit checkpoint). ResQMesh is a portfolio/research project and must **not** be relied upon in place of official emergency services (call **112** in India).
 
 ## Supported Versions
 

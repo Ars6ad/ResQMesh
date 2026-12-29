@@ -75,6 +75,10 @@ interface DaemonDecryptResult {
   injury?: number;
   headcount?: number;
   text?: string;
+  exact_created_at_sec?: number;
+  clock_uncertain?: boolean;
+  stale_keyset?: boolean;
+  device_pubkey_hex?: string;
   location?: { lat: number; lon: number; accuracy_m: number; age_sec: number } | null;
 }
 
@@ -116,10 +120,10 @@ export async function daemonDecryptBatch(
               ageSec: r.location.age_sec,
             }
           : null,
-        exactCreatedAtSec: 0,
-        clockUncertain: false,
-        staleKeyset: false,
-        devicePubkeyHex: "",
+        exactCreatedAtSec: r.exact_created_at_sec ?? 0,
+        clockUncertain: Boolean(r.clock_uncertain),
+        staleKeyset: Boolean(r.stale_keyset),
+        devicePubkeyHex: r.device_pubkey_hex ?? "",
       },
     };
   });
