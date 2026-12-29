@@ -1,0 +1,21 @@
+# ResQMesh — Undone & Unverified
+
+Short list of only what is **not done** or **not yet verified**. (Phase 3 is committed at `9066c26`.)
+
+## Phase 4 (built, not yet verified)
+- **Real-phone gateway sync test:** `GatewaySyncWorker` upload/downlink over `adb reverse` or HTTPS (duplicate prevention, Practice Mode skip, signed `ACK` moving status to step 3).
+- **PostgreSQL 16 & Docker runtime:** `infra/docker-compose.yml` and `backend/Dockerfile` were not executed (Docker and `psql` are not installed on this dev machine; `pytest` and Alembic ran on SQLite only).
+- **Concurrent `server_seq` handling:** `_next_seq()` uses `MAX(server_seq) + 1` (single-writer only). Replace with a PostgreSQL `SEQUENCE`/`IDENTITY` column + `UNIQUE` constraint before concurrent multi-worker use.
+- **Gateway upload rate limiting:** No Redis/per-IP limits on `POST /api/v1/gateway/upload` yet (only payload size, PoW, and batch cap 50).
+
+## Earlier untested phone checks
+- **Phase 2 (4 phones):** 3-hop relay `A → B → C → D` (**T2**), and measured delivery rate, hop delay, and battery use (**T6**). *(Two-phone Phase 2 checks were user-observed, not measured.)*
+- **Phase 3 (2 phones):** Valid Alert / Valid ACK; Forged Alert, Practice→Live, and Bad PoW rejections; Practice Mode isolation; Cancel during countdown. *(Only encrypted SOS relay `A → B` passed on 2 phones: PoW `74–87 ms`, HW Keystore `true`.)*
+
+## Phase 5 onwards (`docs/MVP_AND_ROADMAP.md`)
+- **Phase 5 — Dashboard (MVP, test data only):** React/TypeScript/Vite/Leaflet UI (configurable tile URL), `libsodium-wrappers` Web Worker decrypting synthetic test SOS only, ranked queue with rule reasons, incident detail, alert compose/sign, staff auth UI & authz tests.
+- **Phase 6 — Hardening (Roadmap R1):** Local Control-Room Python Daemon (keys off browser; optional HSM/hardware key), mandatory WebAuthn/TOTP MFA + re-auth before signing, append-only hash-chained audit log + off-host checkpoint, team assignment workflow (`TEAM_ASSIGNED` / `RESOLVED` signed ACKs), SQLCipher on Android, fixed-size SOS padding buckets, signed `EDIT`/`CANCEL`/`I am safe` UX, Redis rate limits, progressive login delay + CAPTCHA, CDN/WAF/origin lockdown, online device enrolment cert + Play Integrity risk signal, OWASP ASVS L2 / MASVS audit, Semgrep/Trivy/CycloneDX SBOM.
+- **Phase 7 — AI Triage (Roadmap R2):** Licensed crisis datasets + labelled synthetic corpus (English, Hindi, Telugu, Tamil, Odia + romanised/code-mixed), holdout set, local quantized multilingual model (async; never lowers rule score), per-language precision/recall & critical recall report, model card.
+- **Phase 8 — Scale, Simulator & Observability (Roadmap R3):** Mesh simulator, k6 load tests (500 req/s, p95 < 500 ms, API-kill durability), 100k queued SOS dashboard test, Prometheus/OTel metrics/traces/alerts, backup + tested restore drill, Protomaps `.pmtiles` offline maps, Postgres partitioning if measured.
+- **Phase 9 — Field Matrix, Localization & Polish (Roadmap R4):** Multi-OEM Android matrix (screen off, battery saver, reboot/`BOOT_COMPLETED`, airplane mode + BT/Wi-Fi, low-end PoW benchmark), human-reviewed Hindi/Telugu/Tamil/Odia translations, TalkBack/accessibility audit, DPDP Act/Rules 2025 legal counsel review.
+- **Phase 10 — Release & Demo:** Signed release APK (keys outside repo; trim unused JNA ABIs), staging deployment (costs stated first), clean-README setup dry run, final demo script & test report.
