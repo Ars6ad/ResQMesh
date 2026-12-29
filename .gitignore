@@ -1,0 +1,63 @@
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Environment & Secrets (NEVER commit secrets or keys)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+local.properties
+google-services.json
+**/secrets/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/*/build/
+android/*.apk
+android/*.aab
+android/captures/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# Node / Dashboard
+node_modules/
+dashboard/dist/
+dashboard/.vite/
+*.tsbuildinfo
+
+# Local data / DB / Logs / Models
+*.db
+*.sqlite
+*.sqlite3
+*.pmtiles
+*.onnx
+*.safetensors
+*.bin
+logs/
+tmp/
+data/private/
+
+# Test & coverage artifacts
+coverage/
+.coverage
+htmlcov/
+*.lcov
