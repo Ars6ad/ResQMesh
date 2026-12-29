@@ -237,7 +237,7 @@ export function openAndVerifySosInner(
   const decoded = cborDecodeStrict(plaintext);
   if (!(decoded instanceof Map)) throw new Error("SOSInnerPayload must be a CBOR map");
   for (const key of decoded.keys()) {
-    if (key < 1 || key > 15) throw new Error(`Unknown SOSInnerPayload key: ${key}`);
+    if (key < 1 || key > 16) throw new Error(`Unknown SOSInnerPayload key: ${key}`);
   }
 
   const sig = asBytes(decoded.get(15), 64, "sig");

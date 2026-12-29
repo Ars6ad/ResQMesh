@@ -83,6 +83,7 @@ fun MainScreen(
     onDraftChanged: (String) -> Unit,
     onHoldComplete: () -> Unit,
     onCancelPendingSos: () -> Unit,
+    onSendIamSafe: () -> Unit,
     onSetRole: (String) -> Unit,
     onSetBlocked: (String, Boolean) -> Unit,
     onClearBlocklist: () -> Unit,
@@ -370,6 +371,13 @@ fun MainScreen(
                                         isPractice = state.engineStats.isPracticeMode,
                                         onHoldComplete = onHoldComplete,
                                     )
+                                    OutlinedButton(
+                                        onClick = onSendIamSafe,
+                                        enabled = !state.isSealingSos && state.cancelCountdownSec == null,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("I am safe")
+                                    }
                                 }
                             }
                         }

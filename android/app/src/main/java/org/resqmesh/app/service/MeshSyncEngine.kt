@@ -215,6 +215,9 @@ class MeshSyncEngine(
         location: SosLocation?,
         hopLimit: Int = MeshConstants.MVP_DEFAULT_HOP_LIMIT,
         customCreatedAtSec: Long? = null,
+        actionCode: Long = 1L,
+        seq: Long = 1L,
+        padToBucket: Boolean = true,
     ): ResQMeshFrames.BuiltSos = withContext(Dispatchers.Default) {
         val isPractice = _stats.value.isPracticeMode
         val domainTag = _stats.value.activeDomainTag
@@ -240,6 +243,9 @@ class MeshSyncEngine(
                 clockUncertain = customCreatedAtSec != null,
                 staleKeyset = staleKeyset,
                 roundTimestamp = customCreatedAtSec == null,
+                seq = seq,
+                actionCode = actionCode,
+                padToBucket = padToBucket,
             )
         } finally {
             devPriv.fill(0)

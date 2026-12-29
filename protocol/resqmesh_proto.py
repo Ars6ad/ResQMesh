@@ -420,6 +420,30 @@ def parse_and_verify_sos_frame(
     }
 
 
+def pad_inner_to_bucket(
+    inner_fields_no_sig: dict[int, Any],
+    buckets: tuple[int, ...] = (512, 1024, 2048),
+) -> dict[int, Any]:
+    """Optionally adds zero-byte CBOR field 16 so sealed inner payload aligns to a fixed bucket.
+
+    Leaves buckets unpadded only if the encoded payload already exceeds the largest bucket.
+    Caller must run this BEFORE signing inner_fields_no_sig (so padding is authenticated).
+    """
+    fields = dict(inner_fields_no_sig)
+    fields.pop(16, None)
+    # Account for device_pubkey (key 13, 34 B if not yet attached) + sig (key 15, ~68 B) + sealed box (48 B)
+    preview = dict(fields)
+    if 13 not in preview:
+        preview[13] = b"\x00" * 32
+    base_len = len(cbor_encode(preview)) + 68 + SEALED_BOX_OVERHEAD
+    target = next((b for b in buckets if b >= base_len + 4), None)
+    if target is None:
+        return fields
+    pad_len = max(0, target - base_len - 4)
+    fields[16] = b"\x00" * pad_len
+    return fields
+
+
 def open_and_verify_sos_inner(
     parsed: dict[str, Any],
     district_x25519_pub: bytes,
@@ -440,7 +464,7 @@ def open_and_verify_sos_inner(
     decoded = cbor_decode_strict(plaintext)
     if not isinstance(decoded, dict):
         raise ValueError("SOSInnerPayload must be a CBOR map")
-    allowed = set(range(1, 16))
+    allowed = set(range(1, 17))
     if not set(decoded.keys()).issubset(allowed):
         raise ValueError("Unknown SOSInnerPayload key")
     sig = decoded.get(15)

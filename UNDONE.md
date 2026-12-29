@@ -17,8 +17,14 @@ Short list of only what is **not done** or **not yet verified**. (Phase 3 is com
 - **Session-only priority overrides:** Staff priority overrides in `IncidentDetail` stay in browser state only (not persisted server-side).
 - **Dashboard `alert_seq` persistence:** Resets to `1` on reload or tab change (keep strictly monotonic server/daemon tracking in Roadmap R1).
 
-## Phase 6 onwards (`docs/MVP_AND_ROADMAP.md`)
-- **Phase 6 — Hardening (Roadmap R1):** Local Control-Room Python Daemon (keys off browser; optional HSM/hardware key), mandatory WebAuthn/TOTP MFA + re-auth before signing, append-only hash-chained audit log + off-host checkpoint, team assignment workflow (`TEAM_ASSIGNED` / `RESOLVED` signed ACKs), SQLCipher on Android, fixed-size SOS padding buckets, signed `EDIT`/`CANCEL`/`I am safe` UX, Redis rate limits, progressive login delay + CAPTCHA, CDN/WAF/origin lockdown, online device enrolment cert + Play Integrity risk signal, OWASP ASVS L2 / MASVS audit, Semgrep/Trivy/CycloneDX SBOM.
+## Phase 6 — Hardening (core built & tested; remaining items)
+- **Dashboard ↔ Local Daemon bridge:** `triage/daemon.py` works and is tested standalone, but the React dashboard UI still uses the browser Web Worker until wired to the daemon proxy.
+- **SQLCipher on Android:** Not yet integrated (avoids native/16KB changes until verified on devices).
+- **Android signed `EDIT` / `CANCEL` UI:** Protocol & `ResQMeshFrames` support `seq` + `actionCode` and `"I am safe"` button is wired; full edit/cancel incident UI is pending.
+- **Live external security infra (not executed locally):** live Redis server (`RedisRateLimiter` adapter written only), real Turnstile/hCaptcha provider (fail-closed hook only), CDN/WAF/origin lockdown, online device enrolment cert + Play Integrity risk signal, HSM/YubiKey signing, off-host audit root checkpoint.
+- **Audits & CI run:** Full manual OWASP ASVS 5.0 L2 / MASVS v2.1.0 checklist sign-off, Semgrep & Trivy container scans, and verifying the newly enabled GitHub Actions jobs pass on GitHub.
+
+## Phase 7 onwards (`docs/MVP_AND_ROADMAP.md`)
 - **Phase 7 — AI Triage (Roadmap R2):** Licensed crisis datasets + labelled synthetic corpus (English, Hindi, Telugu, Tamil, Odia + romanised/code-mixed), holdout set, local quantized multilingual model (async; never lowers rule score), per-language precision/recall & critical recall report, model card.
 - **Phase 8 — Scale, Simulator & Observability (Roadmap R3):** Mesh simulator, k6 load tests (500 req/s, p95 < 500 ms, API-kill durability), 100k queued SOS dashboard test, Prometheus/OTel metrics/traces/alerts, backup + tested restore drill, Protomaps `.pmtiles` offline maps, Postgres partitioning if measured.
 - **Phase 9 — Field Matrix, Localization & Polish (Roadmap R4):** Multi-OEM Android matrix (screen off, battery saver, reboot/`BOOT_COMPLETED`, airplane mode + BT/Wi-Fi, low-end PoW benchmark), human-reviewed Hindi/Telugu/Tamil/Odia translations, TalkBack/accessibility audit, DPDP Act/Rules 2025 legal counsel review.

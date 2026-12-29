@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 interface LoginScreenProps {
-  onLogin: (email: string, password: string) => Promise<void>;
+  onLogin: (email: string, password: string, totpCode?: string) => Promise<void>;
   error: string | null;
   busy: boolean;
 }
@@ -9,12 +9,14 @@ interface LoginScreenProps {
 export function LoginScreen({ onLogin, error, busy }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!email.trim() || !password) return;
-    await onLogin(email.trim(), password);
+    await onLogin(email.trim(), password, totpCode.trim() || undefined);
     setPassword("");
+    setTotpCode("");
   }
 
   return (
@@ -25,8 +27,8 @@ export function LoginScreen({ onLogin, error, busy }: LoginScreenProps) {
           Staff sign-in required. No public sign-up. No SOS data is publicly reachable.
         </p>
         <div className="notice-box">
-          MVP uses password login (Argon2id + HttpOnly SameSite=Strict cookie + CSRF). Mandatory
-          MFA and hash-chained audit logs are deferred to Roadmap R1.
+          Staff login uses Argon2id + HttpOnly SameSite=Strict cookies + CSRF. When MFA is enabled
+          (or <code>REQUIRE_MFA=true</code>), enter your 6-digit TOTP code below.
         </div>
         <form onSubmit={handleSubmit} className="stack">
           <label className="field">
@@ -49,6 +51,18 @@ export function LoginScreen({ onLogin, error, busy }: LoginScreenProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Synthetic test account password"
+            />
+          </label>
+          <label className="field">
+            <span>TOTP Code (required if MFA enabled)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value)}
+              placeholder="6-digit authenticator code (optional in MVP)"
             />
           </label>
           {error && (

@@ -5,6 +5,42 @@ export interface StaffUser {
   email: string;
   role: "DISPATCHER" | "DISTRICT_ADMIN" | string;
   district_id: string;
+  mfa_enabled?: boolean;
+  mfa_enrollment_required?: boolean;
+}
+
+export interface RescueTeam {
+  id: string;
+  name: string;
+  status: string;
+}
+
+export interface IncidentAssignment {
+  id: string;
+  sos_id: string;
+  team_id: string;
+  status: string;
+  note: string;
+  updated_at_sec: number;
+}
+
+export interface AuditEntry {
+  seq: number;
+  timestamp_sec: number;
+  actor_user_id: string | null;
+  action: string;
+  target_id: string;
+  detail_json: string;
+  prev_hash: string;
+  entry_hash: string;
+}
+
+export interface AuditVerifyResult {
+  valid: boolean;
+  count: number;
+  head_hash: string;
+  broken_seq: number | null;
+  reason: string | null;
 }
 
 export interface ApiSosCiphertextItem {

@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     onDraftChanged = viewModel::onDraftChanged,
                     onHoldComplete = viewModel::beginCancelWindow,
                     onCancelPendingSos = viewModel::cancelPendingSos,
+                    onSendIamSafe = viewModel::sendIamSafe,
                     onSetRole = viewModel::setRoleLabel,
                     onSetBlocked = viewModel::setPeerBlocked,
                     onClearBlocklist = viewModel::clearBlocklist,

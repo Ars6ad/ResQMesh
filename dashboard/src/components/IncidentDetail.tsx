@@ -6,6 +6,7 @@ import type {
   PriorityAssessment,
   PriorityOverride,
   PriorityTier,
+  RescueTeam,
   SosIncident,
 } from "../types.ts";
 
@@ -14,9 +15,19 @@ interface IncidentDetailProps {
   priority: PriorityAssessment | null;
   duplicates: DuplicateSuggestion[];
   signingUnlocked: boolean;
+  teams: RescueTeam[];
+  onAssignTeam: (
+    sosId: string,
+    teamId: string,
+    status: "TEAM_ASSIGNED" | "RESOLVED",
+    note: string,
+  ) => Promise<string>;
   onOverridePriority: (sosId: string, override: PriorityOverride | null) => void;
   onSelectIncident: (sosId: string) => void;
-  onSendSignedAck: (draft: AckDraft) => Promise<{ dedupHashHex: string; serverSeq: number }>;
+  onSendSignedAck: (
+    draft: AckDraft,
+    reauth?: { totp?: string; password?: string },
+  ) => Promise<{ dedupHashHex: string; serverSeq: number }>;
 }
 
 function formatEpoch(sec: number): string {
@@ -28,16 +39,25 @@ export function IncidentDetail({
   priority,
   duplicates,
   signingUnlocked,
+  teams,
+  onAssignTeam,
   onOverridePriority,
   onSelectIncident,
   onSendSignedAck,
 }: IncidentDetailProps) {
   const [overrideTier, setOverrideTier] = useState<PriorityTier>("HIGH");
   const [overrideNote, setOverrideNote] = useState("");
+  const [ackStatus, setAckStatus] = useState<3 | 4 | 5>(3);
   const [ackNote, setAckNote] = useState("Received by control room (synthetic test).");
+  const [reauthTotp, setReauthTotp] = useState("");
   const [ackBusy, setAckBusy] = useState(false);
   const [ackResult, setAckResult] = useState<string | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
+  const [selectedTeamId, setSelectedTeamId] = useState("");
+  const [assignStatus, setAssignStatus] = useState<"TEAM_ASSIGNED" | "RESOLVED">("TEAM_ASSIGNED");
+  const [assignNote, setAssignNote] = useState("");
+  const [assignResult, setAssignResult] = useState<string | null>(null);
+  const [assignError, setAssignError] = useState<string | null>(null);
 
   if (!incident || !priority) {
     return (
@@ -68,20 +88,38 @@ export function IncidentDetail({
     setAckError(null);
     setAckResult(null);
     try {
-      const res = await onSendSignedAck({
-        ackTokenHex: p.ackTokenHex,
-        status: 3, // MVP: RECEIVED (TEAM_ASSIGNED/RESOLVED moved to Roadmap R1)
-        ackSeq: 1,
-        ttlHours: 72,
-        note: ackNote.trim(),
-      });
+      const res = await onSendSignedAck(
+        {
+          ackTokenHex: p.ackTokenHex,
+          status: ackStatus,
+          ackSeq: ackStatus === 3 ? 1 : ackStatus - 2,
+          ttlHours: 72,
+          note: ackNote.trim(),
+        },
+        reauthTotp.trim() ? { totp: reauthTotp.trim() } : undefined,
+      );
+      setReauthTotp("");
       setAckResult(
-        `Signed ACK queued on backend (seq #${res.serverSeq}, hash ${res.dedupHashHex.slice(0, 12)}…).`,
+        `Signed ACK (status ${ackStatus}) queued on backend (seq #${res.serverSeq}, hash ${res.dedupHashHex.slice(0, 12)}…).`,
       );
     } catch (err) {
       setAckError(err instanceof Error ? err.message : "Failed to publish signed ACK");
     } finally {
       setAckBusy(false);
+    }
+  }
+
+  async function handleAssignSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!incident || !selectedTeamId) return;
+    setAssignResult(null);
+    setAssignError(null);
+    try {
+      const msg = await onAssignTeam(incident.meta.id, selectedTeamId, assignStatus, assignNote.trim());
+      setAssignResult(msg);
+      setAssignNote("");
+    } catch (err) {
+      setAssignError(err instanceof Error ? err.message : "Assignment failed");
     }
   }
 
@@ -198,12 +236,78 @@ export function IncidentDetail({
           )}
 
           <div className="sub-card">
-            <h3>Send Signed ACK (Status 3: Received by control room)</h3>
+            <h3>Assign Rescue Team</h3>
+            {teams.length === 0 ? (
+              <p className="tiny muted">No teams yet. District admins can create teams in the Health tab.</p>
+            ) : (
+              <form onSubmit={handleAssignSubmit} className="override-form">
+                <select
+                  value={selectedTeamId}
+                  onChange={(e) => setSelectedTeamId(e.target.value)}
+                  required
+                  aria-label="Select rescue team"
+                >
+                  <option value="">Choose team…</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.status})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={assignStatus}
+                  onChange={(e) => setAssignStatus(e.target.value as "TEAM_ASSIGNED" | "RESOLVED")}
+                  aria-label="Assignment status"
+                >
+                  <option value="TEAM_ASSIGNED">TEAM_ASSIGNED</option>
+                  <option value="RESOLVED">RESOLVED</option>
+                </select>
+                <input
+                  type="text"
+                  maxLength={240}
+                  placeholder="Optional dispatch note"
+                  value={assignNote}
+                  onChange={(e) => setAssignNote(e.target.value)}
+                />
+                <button type="submit" className="btn btn-secondary">
+                  Assign
+                </button>
+              </form>
+            )}
+            {assignResult && <div className="ok-box">{assignResult}</div>}
+            {assignError && <div className="error-box" role="alert">{assignError}</div>}
+          </div>
+
+          <div className="sub-card">
+            <h3>Send Signed ACK</h3>
             <p className="tiny muted">
-              Signed inside the Web Worker with the district Ed25519 seed using the unlinkable{" "}
-              <code>ack_token</code>. Team assignment (status 4/5) is deferred to Roadmap R1.
+              Signed with the district Ed25519 key using the unlinkable <code>ack_token</code>.
             </p>
             <form onSubmit={handleAckSubmit} className="stack">
+              <div className="form-grid">
+                <label className="field">
+                  <span>ACK Status</span>
+                  <select
+                    value={ackStatus}
+                    onChange={(e) => setAckStatus(Number(e.target.value) as 3 | 4 | 5)}
+                  >
+                    <option value={3}>3 — Received by control room</option>
+                    <option value={4}>4 — Team assigned</option>
+                    <option value={5}>5 — Resolved</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Re-auth TOTP (if MFA enabled)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="Fresh 6-digit code"
+                    value={reauthTotp}
+                    onChange={(e) => setReauthTotp(e.target.value)}
+                  />
+                </label>
+              </div>
               <label className="field">
                 <span>Short reply note (max 160 chars)</span>
                 <input
@@ -221,7 +325,7 @@ export function IncidentDetail({
                 {ackBusy
                   ? "Signing & sending…"
                   : signingUnlocked
-                    ? "Sign & Publish ACK (Received)"
+                    ? `Sign & Publish ACK (Status ${ackStatus})`
                     : "Unlock signing key to send ACK"}
               </button>
             </form>

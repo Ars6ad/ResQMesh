@@ -19,6 +19,7 @@ sos-inner-fields = {
   13: bstr .size 32,         ; device_pubkey (Ed25519)
   ? 14: bstr .size (1..512), ; optional device_cert (Post-MVP enrolment)
   15: bstr .size 64,         ; sig (Ed25519 over outer fields + keys 1..14)
+  ? 16: bstr,                ; optional zero padding to 512/1024/2048 B bucket (Phase 6)
 }
 
 sos-action = &(new: 1, edit: 2, cancel: 3, safe: 4)

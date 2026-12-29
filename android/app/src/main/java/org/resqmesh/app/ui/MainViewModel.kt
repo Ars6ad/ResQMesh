@@ -185,6 +185,35 @@ class MainViewModel(
         _uiState.update { it.copy(cancelCountdownSec = null, statusNote = "SOS cancelled before sending.") }
     }
 
+    fun sendIamSafe() {
+        if (_uiState.value.isSealingSos || _uiState.value.cancelCountdownSec != null) return
+        val freshLoc = SosLocationHelper.readLastKnown(app)
+        _uiState.update { it.copy(isSealingSos = true, statusNote = "Saving your 'I am safe' message…") }
+        viewModelScope.launch {
+            try {
+                app.syncEngine.createAndQueueSos(
+                    sosType = SosType.SAFE,
+                    injury = InjuryLevel.NONE,
+                    headcount = _uiState.value.headcount,
+                    text = "I am safe",
+                    location = freshLoc,
+                    hopLimit = _uiState.value.hopLimit,
+                    actionCode = 4L,
+                )
+                _uiState.update {
+                    it.copy(
+                        isSealingSos = false,
+                        statusNote = "Saved 'I am safe' message. It will pass to nearby phones when connected.",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(isSealingSos = false, statusNote = "Could not save message: ${e.message}")
+                }
+            }
+        }
+    }
+
     private fun commitSosNow() {
         val snap = _uiState.value
         val freshLoc = SosLocationHelper.readLastKnown(app)

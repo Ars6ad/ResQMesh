@@ -21,13 +21,18 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.audit import append_audit, verify_audit_chain
 from app.config import Settings
 from app.events import DistrictEventBus
+from app.mfa import generate_totp_secret, provisioning_uri, verify_totp_code
 from app.models import (
+    AuditLog,
     Base,
     ControlMessage,
     District,
     HealthCounter,
+    IncidentAssignment,
+    RescueTeam,
     SosCiphertext,
     StaffSession,
     StaffUser,
@@ -38,6 +43,12 @@ from app.proto import (
     derive_key_id,
     verify_control_frame,
     verify_sos_frame,
+)
+from app.ratelimit import (
+    CaptchaVerifier,
+    RejectMissingCaptchaVerifier,
+    build_rate_limiter,
+    progressive_lockout_seconds,
 )
 from app.security import (
     csrf_matches,
@@ -60,6 +71,23 @@ class UploadBatchRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=3, max_length=255)
     password: str = Field(..., min_length=1, max_length=256)
+    totp_code: str | None = Field(default=None, max_length=16)
+    captcha_token: str | None = Field(default=None, max_length=2048)
+
+
+class MfaConfirmRequest(BaseModel):
+    totp_code: str = Field(..., min_length=6, max_length=16)
+
+
+class CreateTeamRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=64)
+
+
+class CreateAssignmentRequest(BaseModel):
+    sos_id: str = Field(..., min_length=1, max_length=64)
+    team_id: str = Field(..., min_length=1, max_length=64)
+    status: str = Field(default="TEAM_ASSIGNED", pattern="^(TEAM_ASSIGNED|RESOLVED)$")
+    note: str = Field(default="", max_length=240)
 
 
 class PublishControlRequest(BaseModel):
@@ -97,15 +125,21 @@ def _next_seq(db: Session, model: type[SosCiphertext] | type[ControlMessage]) ->
     return 1 if current is None else int(current) + 1
 
 
-def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    engine=None,
+    captcha_verifier: CaptchaVerifier | None = None,
+) -> FastAPI:
     cfg = settings or Settings()
     if engine is None:
         connect_args = {"check_same_thread": False} if cfg.database_url.startswith("sqlite") else {}
         engine = create_engine(cfg.database_url, pool_pre_ping=True, connect_args=connect_args)
     session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     event_bus = DistrictEventBus()
+    rate_limiter = build_rate_limiter(cfg.redis_url)
+    captcha = captcha_verifier or RejectMissingCaptchaVerifier()
 
-    app = FastAPI(title="ResQMesh API", version="0.4.0-phase4", docs_url="/api/v1/docs", openapi_url="/api/v1/openapi.json")
+    app = FastAPI(title="ResQMesh API", version="0.6.0-phase6", docs_url="/api/v1/docs", openapi_url="/api/v1/openapi.json")
     app.state.settings = cfg
     app.state.engine = engine
     app.state.session_factory = session_factory
@@ -164,6 +198,15 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF token invalid")
         return auth
 
+    def require_mfa_if_enforced(auth: tuple[StaffUser, StaffSession]) -> tuple[StaffUser, StaffSession]:
+        user, _ = auth
+        if cfg.require_mfa and not user.mfa_enabled:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="MFA enrollment required")
+        return auth
+
+    def client_ip(request: Request) -> str:
+        return request.client.host if request.client else "unknown"
+
     def root_key_map() -> dict[str, bytes]:
         if not cfg.root_ed25519_pub_hex:
             return {}
@@ -174,15 +217,25 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
 
     @app.get("/api/v1/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "version": "0.4.0-phase4"}
+        return {"status": "ok", "version": "0.6.0-phase6"}
 
     # --- Gateway endpoints (upload unauthenticated by design — never block SOS!) ---
 
     @app.post("/api/v1/gateway/upload")
     def gateway_upload(
+        request: Request,
         payload: UploadBatchRequest,
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, Any]:
+        allowed, retry_after = rate_limiter.allow(
+            f"upload:{client_ip(request)}", cfg.upload_rate_limit_per_min, 60
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded",
+                headers={"Retry-After": str(retry_after)},
+            )
         if len(payload.frames_b64) > cfg.max_upload_batch:
             raise HTTPException(status_code=422, detail="Batch exceeds max size")
 
@@ -304,23 +357,73 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         next_cursor = rows[-1].server_seq if rows else cursor
         return {"items": items, "next_cursor": next_cursor}
 
-    # --- Staff authentication (no public sign-up; MFA deferred to Roadmap R1) ---
+    # --- Staff authentication (no public sign-up; TOTP MFA + progressive backoff) ---
 
     @app.post("/api/v1/auth/login")
     def login(
+        request: Request,
         body: LoginRequest,
         response: Response,
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, Any]:
+        ip = client_ip(request)
+        allowed, retry_after = rate_limiter.allow(f"login:{ip}", cfg.login_rate_limit_per_min, 60)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts",
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        now = int(time.time())
         email = body.email.strip().lower()
         user = db.execute(select(StaffUser).where(StaffUser.email == email)).scalar_one_or_none()
+        if user is not None and user.locked_until_sec > now:
+            raise HTTPException(
+                status_code=429,
+                detail="Account temporarily delayed",
+                headers={"Retry-After": str(user.locked_until_sec - now)},
+            )
+        if user is not None and user.failed_login_count >= cfg.captcha_required_after_failures:
+            if not captcha.verify(body.captcha_token, ip):
+                append_audit(db, "LOGIN_CAPTCHA_REQUIRED", user.district_id, user.id, email, now_sec=now)
+                db.commit()
+                raise HTTPException(status_code=403, detail="captcha_required")
+
         pw_hash = user.password_hash if (user and user.is_active) else _DUMMY_HASH
         if not verify_password(body.password, pw_hash) or user is None or not user.is_active:
+            if user is not None:
+                user.failed_login_count += 1
+                delay = progressive_lockout_seconds(user.failed_login_count)
+                if delay > 0:
+                    user.locked_until_sec = now + delay
+                append_audit(
+                    db, "LOGIN_FAILED", user.district_id, user.id, email,
+                    {"failed_count": user.failed_login_count}, now_sec=now,
+                )
+                db.commit()
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
+        if user.mfa_enabled:
+            if not user.mfa_secret_b32:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="MFA not configured")
+            matched_step = verify_totp_code(
+                user.mfa_secret_b32, body.totp_code, last_used_step=user.last_totp_step, now_sec=now
+            )
+            if matched_step is None:
+                user.failed_login_count += 1
+                delay = progressive_lockout_seconds(user.failed_login_count)
+                if delay > 0:
+                    user.locked_until_sec = now + delay
+                append_audit(db, "LOGIN_MFA_FAILED", user.district_id, user.id, email, now_sec=now)
+                db.commit()
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA code")
+            user.last_totp_step = matched_step
+
+        user.failed_login_count = 0
+        user.locked_until_sec = 0
         raw_token = new_session_token()
         csrf = new_csrf_token()
-        now = int(time.time())
         db.add(
             StaffSession(
                 token_hash=hash_session_token(raw_token),
@@ -331,6 +434,7 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
                 revoked=False,
             )
         )
+        append_audit(db, "LOGIN_OK", user.district_id, user.id, user.id, {"mfa": user.mfa_enabled}, now_sec=now)
         db.commit()
         response.set_cookie(
             key=cfg.cookie_name,
@@ -342,9 +446,49 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
             path="/api/v1",
         )
         return {
-            "user": {"id": user.id, "email": user.email, "role": user.role, "district_id": user.district_id},
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "role": user.role,
+                "district_id": user.district_id,
+                "mfa_enabled": user.mfa_enabled,
+                "mfa_enrollment_required": cfg.require_mfa and not user.mfa_enabled,
+            },
             "csrf_token": csrf,
         }
+
+    @app.post("/api/v1/auth/mfa/enroll")
+    def mfa_enroll(
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, str]:
+        user, _ = auth
+        secret = generate_totp_secret()
+        user.mfa_secret_b32 = secret
+        user.mfa_enabled = False
+        user.last_totp_step = None
+        append_audit(db, "MFA_ENROLL_STARTED", user.district_id, user.id, user.id)
+        db.commit()
+        return {"secret_b32": secret, "otpauth_uri": provisioning_uri(secret, user.email)}
+
+    @app.post("/api/v1/auth/mfa/confirm")
+    def mfa_confirm(
+        body: MfaConfirmRequest,
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, bool]:
+        user, _ = auth
+        if not user.mfa_secret_b32:
+            raise HTTPException(status_code=400, detail="Enroll MFA first")
+        now = int(time.time())
+        step = verify_totp_code(user.mfa_secret_b32, body.totp_code, last_used_step=None, now_sec=now)
+        if step is None:
+            raise HTTPException(status_code=401, detail="Invalid MFA code")
+        user.mfa_enabled = True
+        user.last_totp_step = step
+        append_audit(db, "MFA_ENABLED", user.district_id, user.id, user.id, now_sec=now)
+        db.commit()
+        return {"mfa_enabled": True}
 
     @app.post("/api/v1/auth/logout")
     def logout(
@@ -352,8 +496,9 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, str]:
-        _, sess = auth
+        user, sess = auth
         sess.revoked = True
+        append_audit(db, "LOGOUT", user.district_id, user.id, user.id)
         db.commit()
         response.delete_cookie(cfg.cookie_name, path="/api/v1")
         return {"status": "logged_out"}
@@ -362,7 +507,14 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
     def me(auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)]) -> dict[str, Any]:
         user, sess = auth
         return {
-            "user": {"id": user.id, "email": user.email, "role": user.role, "district_id": user.district_id},
+            "user": {
+                "id": user.id,
+                "email": user.email,
+                "role": user.role,
+                "district_id": user.district_id,
+                "mfa_enabled": user.mfa_enabled,
+                "mfa_enrollment_required": cfg.require_mfa and not user.mfa_enabled,
+            },
             "csrf_token": sess.csrf_token,
         }
 
@@ -376,7 +528,7 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         limit: int = Query(default=50, ge=1, le=100),
         clock_suspect: bool | None = None,
     ) -> dict[str, Any]:
-        user, _ = auth
+        user, _ = require_mfa_if_enforced(auth)
         stmt = (
             select(SosCiphertext)
             .where(SosCiphertext.district_id == user.district_id, SosCiphertext.server_seq > cursor)
@@ -409,7 +561,7 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, Any]:
-        user, _ = auth
+        user, _ = require_mfa_if_enforced(auth)
         row = db.get(SosCiphertext, sos_id)
         if row is None or row.district_id != user.district_id:
             raise HTTPException(status_code=404, detail="Not found")
@@ -433,8 +585,26 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         body: PublishControlRequest,
         auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
         db: Annotated[Session, Depends(get_db)],
+        x_reauth_totp: Annotated[str | None, Header()] = None,
+        x_reauth_password: Annotated[str | None, Header()] = None,
     ) -> dict[str, Any]:
-        user, _ = auth
+        user, _ = require_mfa_if_enforced(auth)
+        now = int(time.time())
+        if cfg.require_control_reauth or user.mfa_enabled:
+            reauth_ok = False
+            if user.mfa_enabled and user.mfa_secret_b32 and x_reauth_totp:
+                step = verify_totp_code(
+                    user.mfa_secret_b32, x_reauth_totp, last_used_step=user.last_totp_step, now_sec=now
+                )
+                if step is not None:
+                    user.last_totp_step = step
+                    reauth_ok = True
+            elif not user.mfa_enabled and x_reauth_password:
+                reauth_ok = verify_password(x_reauth_password, user.password_hash)
+            if not reauth_ok:
+                append_audit(db, "CONTROL_REAUTH_FAILED", user.district_id, user.id, now_sec=now)
+                db.commit()
+                raise HTTPException(status_code=403, detail="Re-authentication required")
         try:
             raw = _decode_frame_b64(body.frame_b64)
         except ValueError as exc:
@@ -488,6 +658,10 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
             published_at_sec=now,
         )
         db.add(row)
+        append_audit(
+            db, "CONTROL_PUBLISHED", user.district_id, user.id, row.dedup_hash,
+            {"frame_type": row.frame_type, "server_seq": row.server_seq}, now_sec=now,
+        )
         db.commit()
         return {"status": "accepted", "dedup_hash": row.dedup_hash, "server_seq": row.server_seq}
 
@@ -548,7 +722,7 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, Any]:
-        user, _ = auth
+        user, _ = require_mfa_if_enforced(auth)
         if user.role != "DISTRICT_ADMIN":
             raise HTTPException(status_code=403, detail="Admin role required")
         rows = db.execute(
@@ -566,7 +740,7 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
         auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
         db: Annotated[Session, Depends(get_db)],
     ) -> dict[str, Any]:
-        user, _ = auth
+        user, _ = require_mfa_if_enforced(auth)
         sos_total = db.execute(
             select(func.count(SosCiphertext.id)).where(SosCiphertext.district_id == user.district_id)
         ).scalar_one()
@@ -582,6 +756,152 @@ def create_app(settings: Settings | None = None, engine=None) -> FastAPI:
             "sos_total": sos_total,
             "clock_suspect_total": suspect_total,
             "counters": counters,
+        }
+
+    # --- Tamper-evident hash-chained audit log (DISTRICT_ADMIN only) ---
+
+    @app.get("/api/v1/audit")
+    def list_audit(
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
+        db: Annotated[Session, Depends(get_db)],
+        limit: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        if user.role != "DISTRICT_ADMIN":
+            raise HTTPException(status_code=403, detail="Admin role required")
+        rows = db.execute(
+            select(AuditLog)
+            .where(AuditLog.district_id == user.district_id)
+            .order_by(AuditLog.seq.desc())
+            .limit(limit)
+        ).scalars().all()
+        return {
+            "items": [
+                {
+                    "seq": r.seq,
+                    "timestamp_sec": r.timestamp_sec,
+                    "actor_user_id": r.actor_user_id,
+                    "action": r.action,
+                    "target_id": r.target_id,
+                    "detail_json": r.detail_json,
+                    "prev_hash": r.prev_hash,
+                    "entry_hash": r.entry_hash,
+                }
+                for r in rows
+            ]
+        }
+
+    @app.get("/api/v1/audit/verify")
+    def audit_verify(
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        if user.role != "DISTRICT_ADMIN":
+            raise HTTPException(status_code=403, detail="Admin role required")
+        return verify_audit_chain(db)
+
+    # --- Rescue teams & incident assignments (district-isolated & audited) ---
+
+    @app.post("/api/v1/teams")
+    def create_team(
+        body: CreateTeamRequest,
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        if user.role != "DISTRICT_ADMIN":
+            raise HTTPException(status_code=403, detail="Admin role required")
+        name = body.name.strip()
+        existing = db.execute(
+            select(RescueTeam).where(RescueTeam.district_id == user.district_id, RescueTeam.name == name)
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="Team name already exists")
+        now = int(time.time())
+        team = RescueTeam(district_id=user.district_id, name=name, status="AVAILABLE", created_at_sec=now)
+        db.add(team)
+        db.flush()
+        append_audit(db, "TEAM_CREATED", user.district_id, user.id, team.id, {"name": name}, now_sec=now)
+        db.commit()
+        return {"id": team.id, "name": team.name, "status": team.status, "created_at_sec": team.created_at_sec}
+
+    @app.get("/api/v1/teams")
+    def list_teams(
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        rows = db.execute(
+            select(RescueTeam).where(RescueTeam.district_id == user.district_id).order_by(RescueTeam.name.asc())
+        ).scalars().all()
+        return {"items": [{"id": r.id, "name": r.name, "status": r.status} for r in rows]}
+
+    @app.post("/api/v1/assignments")
+    def create_assignment(
+        body: CreateAssignmentRequest,
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(require_csrf)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        sos = db.get(SosCiphertext, body.sos_id)
+        if sos is None or sos.district_id != user.district_id:
+            raise HTTPException(status_code=404, detail="SOS not found")
+        team = db.get(RescueTeam, body.team_id)
+        if team is None or team.district_id != user.district_id:
+            raise HTTPException(status_code=404, detail="Team not found")
+        now = int(time.time())
+        row = IncidentAssignment(
+            district_id=user.district_id,
+            sos_id=sos.id,
+            team_id=team.id,
+            status=body.status,
+            assigned_by_user_id=user.id,
+            note=body.note.strip(),
+            updated_at_sec=now,
+        )
+        team.status = "DEPLOYED" if body.status == "TEAM_ASSIGNED" else "AVAILABLE"
+        db.add(row)
+        db.flush()
+        append_audit(
+            db, "INCIDENT_ASSIGNED", user.district_id, user.id, sos.id,
+            {"team_id": team.id, "status": body.status}, now_sec=now,
+        )
+        db.commit()
+        return {
+            "id": row.id,
+            "sos_id": row.sos_id,
+            "team_id": row.team_id,
+            "team_name": team.name,
+            "status": row.status,
+            "note": row.note,
+            "updated_at_sec": row.updated_at_sec,
+        }
+
+    @app.get("/api/v1/assignments")
+    def list_assignments(
+        auth: Annotated[tuple[StaffUser, StaffSession], Depends(get_current_session)],
+        db: Annotated[Session, Depends(get_db)],
+    ) -> dict[str, Any]:
+        user, _ = require_mfa_if_enforced(auth)
+        rows = db.execute(
+            select(IncidentAssignment)
+            .where(IncidentAssignment.district_id == user.district_id)
+            .order_by(IncidentAssignment.updated_at_sec.desc())
+            .limit(200)
+        ).scalars().all()
+        return {
+            "items": [
+                {
+                    "id": r.id,
+                    "sos_id": r.sos_id,
+                    "team_id": r.team_id,
+                    "status": r.status,
+                    "note": r.note,
+                    "updated_at_sec": r.updated_at_sec,
+                }
+                for r in rows
+            ]
         }
 
     return app

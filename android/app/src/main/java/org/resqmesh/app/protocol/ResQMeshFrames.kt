@@ -114,9 +114,13 @@ object ResQMeshFrames {
         incidentIdOverride: ByteArray? = null,
         ackTokenOverride: ByteArray? = null,
         roundTimestamp: Boolean = true,
+        seq: Long = 1L,
+        actionCode: Long = 1L,
+        padToBucket: Boolean = false,
     ): BuiltSos {
         require(ttlSec > 0 && ttlSec % ROUND_BUCKET_SEC == 0L && ttlSec <= MAX_TTL_SEC)
         require(headcount in 1..999)
+        require(seq >= 1L && actionCode in 1L..4L)
 
         val keyId = CryptoUtil.deriveKeyId(crypto, districtX25519Pub)
         val msgId = msgIdOverride ?: crypto.randomBytes(16)
@@ -127,8 +131,8 @@ object ResQMeshFrames {
 
         val inner = LinkedHashMap<Int, Any?>()
         inner[1] = incidentId
-        inner[2] = 1L
-        inner[3] = 1L // NEW
+        inner[2] = seq
+        inner[3] = actionCode
         inner[4] = ackToken
         inner[5] = sosType.code.toLong()
         inner[6] = injury.code.toLong()
@@ -148,6 +152,13 @@ object ResQMeshFrames {
         inner[11] = clockUncertain
         inner[12] = staleKeyset
         inner[13] = devicePub32
+        if (padToBucket) {
+            val baseLen = CanonicalCbor.encode(inner).size + 68 + SEALED_BOX_OVERHEAD
+            val target = listOf(512, 1024, 2048).firstOrNull { it >= baseLen + 4 }
+            if (target != null) {
+                inner[16] = ByteArray((target - baseLen - 4).coerceAtLeast(0))
+            }
+        }
 
         val sigInput = sosInnerSigInput(
             PROTOCOL_VERSION, domainTag, FRAME_SOS, keyId, msgId, createdAt, expiresAt, inner,
@@ -283,7 +294,7 @@ object ResQMeshFrames {
             return Result.failure(e)
         } ?: return Result.failure(IllegalArgumentException("Inner payload must be CBOR map"))
 
-        if (decoded.keys.any { it !in 1..15 }) {
+        if (decoded.keys.any { it !in 1..16 }) {
             return Result.failure(IllegalArgumentException("Unknown SOSInnerPayload key"))
         }
         val sig = decoded[15] as? ByteArray ?: return Result.failure(IllegalArgumentException("Missing sig"))

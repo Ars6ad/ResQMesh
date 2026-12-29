@@ -1,14 +1,54 @@
-import type { DistrictUserRow, HealthMetrics, StaffUser } from "../types.ts";
+import { useState, type FormEvent } from "react";
+import type {
+  AuditEntry,
+  AuditVerifyResult,
+  DistrictUserRow,
+  HealthMetrics,
+  RescueTeam,
+  StaffUser,
+} from "../types.ts";
 
 interface HealthPanelProps {
   user: StaffUser;
   sseStatus: "connected" | "connecting" | "offline";
   metrics: HealthMetrics | null;
   users: DistrictUserRow[] | null;
+  teams: RescueTeam[];
+  auditLogs: AuditEntry[] | null;
+  auditCheck: AuditVerifyResult | null;
+  onCreateTeam: (name: string) => Promise<void>;
+  onVerifyAudit: () => Promise<void>;
   onRefresh: () => void;
 }
 
-export function HealthPanel({ user, sseStatus, metrics, users, onRefresh }: HealthPanelProps) {
+export function HealthPanel({
+  user,
+  sseStatus,
+  metrics,
+  users,
+  teams,
+  auditLogs,
+  auditCheck,
+  onCreateTeam,
+  onVerifyAudit,
+  onRefresh,
+}: HealthPanelProps) {
+  const [newTeamName, setNewTeamName] = useState("");
+  const [teamMsg, setTeamMsg] = useState<string | null>(null);
+
+  async function handleAddTeam(e: FormEvent) {
+    e.preventDefault();
+    if (!newTeamName.trim()) return;
+    setTeamMsg(null);
+    try {
+      await onCreateTeam(newTeamName.trim());
+      setNewTeamName("");
+      setTeamMsg("Team created.");
+    } catch (err) {
+      setTeamMsg(err instanceof Error ? err.message : "Could not create team");
+    }
+  }
+
   return (
     <section className="stack">
       <div className="card">
@@ -54,12 +94,89 @@ export function HealthPanel({ user, sseStatus, metrics, users, onRefresh }: Heal
         )}
       </div>
 
+      <div className="card">
+        <h2>Rescue Teams</h2>
+        {user.role === "DISTRICT_ADMIN" && (
+          <form onSubmit={handleAddTeam} className="inline-form">
+            <input
+              type="text"
+              placeholder="New team name (e.g. NDRF-Alpha)"
+              value={newTeamName}
+              onChange={(e) => setNewTeamName(e.target.value)}
+              maxLength={64}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!newTeamName.trim()}>
+              Add Team
+            </button>
+          </form>
+        )}
+        {teamMsg && <p className="tiny muted">{teamMsg}</p>}
+        {teams.length === 0 ? (
+          <p className="muted tiny">No teams created yet.</p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {teams.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.name}</td>
+                  <td>{t.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
       {user.role === "DISTRICT_ADMIN" && (
         <div className="card">
-          <h2>District Staff Accounts (Read-Only in MVP)</h2>
-          <p className="tiny muted">
-            No public sign-up. User management CRUD &amp; mandatory MFA are in Roadmap R1.
-          </p>
+          <div className="detail-header">
+            <h2>Tamper-Evident Audit Chain</h2>
+            <button type="button" className="btn btn-secondary" onClick={onVerifyAudit}>
+              Verify Hash Chain
+            </button>
+          </div>
+          {auditCheck && (
+            <div className={auditCheck.valid ? "ok-box" : "error-box"}>
+              {auditCheck.valid
+                ? `Chain valid (${auditCheck.count} entries). Head: ${auditCheck.head_hash.slice(0, 16)}…`
+                : `TAMPER DETECTED at seq #${auditCheck.broken_seq}: ${auditCheck.reason}`}
+            </div>
+          )}
+          {auditLogs && auditLogs.length > 0 && (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Seq</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Hash</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditLogs.slice(0, 15).map((a) => (
+                  <tr key={a.seq}>
+                    <td>{a.seq}</td>
+                    <td>{a.action}</td>
+                    <td className="mono tiny">{a.target_id.slice(0, 16)}</td>
+                    <td className="mono tiny">{a.entry_hash.slice(0, 12)}…</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
+      {user.role === "DISTRICT_ADMIN" && (
+        <div className="card">
+          <h2>District Staff Accounts (Read-Only)</h2>
+          <p className="tiny muted">No public sign-up.</p>
           {users === null ? (
             <p className="muted tiny">Click Refresh to load staff accounts.</p>
           ) : (

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
+  assignTeam,
+  createTeam,
+  fetchAuditLogs,
   fetchDistrictUsers,
   fetchHealthMetrics,
   fetchMe,
   fetchSosPage,
+  fetchTeams,
   login,
   logout,
   publishControlFrame,
+  verifyAuditChain,
 } from "./api/client.ts";
 import { AlertComposer } from "./components/AlertComposer.tsx";
 import { HealthPanel } from "./components/HealthPanel.tsx";
@@ -21,11 +26,14 @@ import type {
   AckDraft,
   AlertDraft,
   ApiSosCiphertextItem,
+  AuditEntry,
+  AuditVerifyResult,
   DistrictUserRow,
   HealthMetrics,
   KeyStatus,
   PriorityOverride,
   PriorityTier,
+  RescueTeam,
   SosIncident,
   StaffUser,
 } from "./types.ts";
@@ -62,6 +70,9 @@ export function App() {
   const [sseStatus, setSseStatus] = useState<"connected" | "connecting" | "offline">("offline");
   const [metrics, setMetrics] = useState<HealthMetrics | null>(null);
   const [users, setUsers] = useState<DistrictUserRow[] | null>(null);
+  const [teams, setTeams] = useState<RescueTeam[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[] | null>(null);
+  const [auditCheck, setAuditCheck] = useState<AuditVerifyResult | null>(null);
   const [bannerNote, setBannerNote] = useState<string | null>(null);
 
   // Filters
@@ -149,9 +160,13 @@ export function App() {
     try {
       const m = await fetchHealthMetrics();
       setMetrics(m);
+      const t = await fetchTeams();
+      setTeams(t.items);
       if (user.role === "DISTRICT_ADMIN") {
         const u = await fetchDistrictUsers();
         setUsers(u.items);
+        const a = await fetchAuditLogs();
+        setAuditLogs(a.items);
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) setUser(null);
@@ -198,11 +213,11 @@ export function App() {
     };
   }, []);
 
-  async function handleLogin(email: string, password: string) {
+  async function handleLogin(email: string, password: string, totpCode?: string) {
     setLoginBusy(true);
     setLoginError(null);
     try {
-      const res = await login(email, password);
+      const res = await login(email, password, totpCode);
       setUser(res.user);
       cursorRef.current = 0;
       setCursor(0);
@@ -222,6 +237,9 @@ export function App() {
     setSelectedId(null);
     setMetrics(null);
     setUsers(null);
+    setTeams([]);
+    setAuditLogs(null);
+    setAuditCheck(null);
     setOverrides({});
     setUser(null);
   }
@@ -260,10 +278,34 @@ export function App() {
     return { dedupHashHex: res.dedup_hash, serverSeq: res.server_seq };
   }
 
-  async function handleSendSignedAck(draft: AckDraft) {
+  async function handleSendSignedAck(
+    draft: AckDraft,
+    reauth?: { totp?: string; password?: string },
+  ) {
     const signed = await cryptoRef.current!.signAck(draft);
-    const res = await publishControlFrame(signed.frameB64);
+    const res = await publishControlFrame(signed.frameB64, reauth);
     return { dedupHashHex: res.dedup_hash, serverSeq: res.server_seq };
+  }
+
+  async function handleCreateTeam(name: string) {
+    await createTeam(name);
+    await refreshHealth();
+  }
+
+  async function handleAssignTeam(
+    sosId: string,
+    teamId: string,
+    status: "TEAM_ASSIGNED" | "RESOLVED",
+    note: string,
+  ): Promise<string> {
+    const res = await assignTeam(sosId, teamId, status, note);
+    await refreshHealth();
+    return `Assigned ${res.team_name} (${res.status}).`;
+  }
+
+  async function handleVerifyAudit() {
+    const res = await verifyAuditChain();
+    setAuditCheck(res);
   }
 
   const allIncidents = useMemo(() => Array.from(incidentsById.values()), [incidentsById]);
@@ -402,6 +444,8 @@ export function App() {
                     priority={selectedRow?.priority ?? null}
                     duplicates={selectedRow?.duplicates ?? []}
                     signingUnlocked={keyStatus.signingUnlocked}
+                    teams={teams}
+                    onAssignTeam={handleAssignTeam}
                     onOverridePriority={(id, ov) =>
                       setOverrides((prev) => {
                         const next = { ...prev };
@@ -430,6 +474,11 @@ export function App() {
                 sseStatus={sseStatus}
                 metrics={metrics}
                 users={users}
+                teams={teams}
+                auditLogs={auditLogs}
+                auditCheck={auditCheck}
+                onCreateTeam={handleCreateTeam}
+                onVerifyAudit={handleVerifyAudit}
                 onRefresh={refreshHealth}
               />
             )}

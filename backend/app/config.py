@@ -25,6 +25,12 @@ class Settings:
     max_upload_batch: int = 50
     max_page_limit: int = 100
     root_ed25519_pub_hex: str = field(default_factory=lambda: os.getenv("ROOT_ED25519_PUB_HEX", ""))
+    require_mfa: bool = field(default_factory=lambda: _bool_env("REQUIRE_MFA", False))
+    require_control_reauth: bool = field(default_factory=lambda: _bool_env("REQUIRE_CONTROL_REAUTH", False))
+    redis_url: str = field(default_factory=lambda: os.getenv("REDIS_URL", ""))
+    upload_rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("UPLOAD_RATE_LIMIT_PER_MIN", "120")))
+    login_rate_limit_per_min: int = field(default_factory=lambda: int(os.getenv("LOGIN_RATE_LIMIT_PER_MIN", "20")))
+    captcha_required_after_failures: int = field(default_factory=lambda: int(os.getenv("CAPTCHA_AFTER_FAILURES", "5")))
     allowed_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(
             o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o.strip()

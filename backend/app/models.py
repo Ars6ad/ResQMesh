@@ -45,6 +45,11 @@ class StaffUser(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False)  # DISPATCHER | DISTRICT_ADMIN
     district_id: Mapped[str] = mapped_column(ForeignKey("districts.id"), nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mfa_secret_b32: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_totp_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_until_sec: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
 
 
 class StaffSession(Base):
@@ -107,4 +112,42 @@ class HealthCounter(Base):
 
     event_type: Mapped[str] = mapped_column(String(48), primary_key=True)
     count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    updated_at_sec: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    timestamp_sec: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    district_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    detail_json: Mapped[str] = mapped_column(String(1024), nullable=False, default="{}")
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    entry_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+
+
+class RescueTeam(Base):
+    __tablename__ = "rescue_teams"
+    __table_args__ = (UniqueConstraint("district_id", "name", name="uq_team_district_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    district_id: Mapped[str] = mapped_column(ForeignKey("districts.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="AVAILABLE", nullable=False)
+    created_at_sec: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class IncidentAssignment(Base):
+    __tablename__ = "incident_assignments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    district_id: Mapped[str] = mapped_column(ForeignKey("districts.id"), nullable=False, index=True)
+    sos_id: Mapped[str] = mapped_column(ForeignKey("sos_ciphertexts.id"), nullable=False, index=True)
+    team_id: Mapped[str] = mapped_column(ForeignKey("rescue_teams.id"), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), default="TEAM_ASSIGNED", nullable=False)
+    assigned_by_user_id: Mapped[str] = mapped_column(ForeignKey("staff_users.id"), nullable=False)
+    note: Mapped[str] = mapped_column(String(240), default="", nullable=False)
     updated_at_sec: Mapped[int] = mapped_column(BigInteger, nullable=False)
