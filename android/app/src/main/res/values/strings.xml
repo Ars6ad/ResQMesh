@@ -1,21 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ResQMesh</string>
-    <string name="phase1_banner">Phase 1 test link — unencrypted test messages only. Not for real emergencies. Call 112 when reachable.</string>
+    <string name="phase2_banner">Phase 2 multi-hop relay test — unencrypted test messages only (crypto lands in Phase 3). Not for real emergencies. Call 112 when reachable.</string>
     <string name="call_112">CALL 112</string>
-    <string name="permission_rationale">ResQMesh needs nearby Bluetooth and Wi-Fi permissions to discover and connect to another phone with no internet. It does not read your name, contacts, or phone number.</string>
+    <string name="permission_rationale">ResQMesh needs nearby Bluetooth and Wi-Fi permissions to relay messages with no internet. Notifications show Emergency Mode status. It does not read your name, contacts, or phone number.</string>
     <string name="grant_permissions">Grant Permissions</string>
     <string name="open_settings">Open Settings</string>
-    <string name="permission_denied_note">Permissions denied. Nearby link cannot start until Bluetooth/Wi-Fi permissions are granted. You can still call 112.</string>
+    <string name="permission_denied_note">Nearby permissions denied. Relay cannot start until granted. You can still save messages locally and call 112.</string>
+    <string name="notif_denied_note">Notifications denied: Emergency Mode can still run, but you may not see status alerts.</string>
     <string name="gms_unavailable">Google Play Services is unavailable on this phone. Nearby Connections requires Play Services (see docs/KNOWN_LIMITATIONS.md).</string>
     <string name="bluetooth_off">Bluetooth is turned off. Turn on Bluetooth to discover nearby phones.</string>
-    <string name="start_link">Start Link</string>
-    <string name="stop_link">Stop Link</string>
-    <string name="relay_id_label">Local relay ID: %1$s</string>
-    <string name="peers_connected">Connected peers: %1$d</string>
-    <string name="message_placeholder">Type a test message (max 500 chars)</string>
-    <string name="send_message">Send</string>
-    <string name="no_peers_hint">Connect two phones first (both tap Start Link).</string>
-    <string name="messages_heading">Messages (%1$d)</string>
-    <string name="messages_empty">No messages yet.</string>
+    <string name="start_emergency_mode">Start Emergency Mode</string>
+    <string name="pause_relay">Pause Relay</string>
+    <string name="message_placeholder">Test SOS message (max 500 chars)</string>
+    <string name="send_message">Save &amp; Queue</string>
+    <string name="messages_heading">Stored Frames (%1$d)</string>
+    <string name="messages_empty">No messages stored yet.</string>
+    <string name="notif_channel_name">Emergency Mode Relay</string>
+    <string name="notif_channel_desc">Shows when ResQMesh is relaying encrypted mesh messages in the background.</string>
+    <string name="notif_active_title">ResQMesh Emergency Mode active</string>
+    <string name="notif_active_body">Relaying Phase 2 test messages. Tap to open.</string>
+    <string name="notif_pause_action">Pause Relay</string>
+    <string name="notif_resume_title">Tap to resume ResQMesh Emergency Mode</string>
+    <string name="notif_resume_body">Phone restarted; automatic resume was blocked by system or permissions.</string>
 </resources>

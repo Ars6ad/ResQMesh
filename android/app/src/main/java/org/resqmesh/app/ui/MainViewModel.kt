@@ -6,90 +6,95 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.resqmesh.app.transport.MeshTransport
-import org.resqmesh.app.transport.Phase1MessageCodec
-import org.resqmesh.app.transport.RelayIdGenerator
+import org.resqmesh.app.ResQMeshApp
+import org.resqmesh.app.mesh.MeshConstants
+import org.resqmesh.app.service.EngineStats
+import org.resqmesh.app.storage.RelayFrameEntity
 import org.resqmesh.app.transport.TransportState
 
-enum class MessageDirection {
-    SENT,
-    RECEIVED,
-}
-
-data class ChatEntry(
-    val idHex: String,
-    val direction: MessageDirection,
-    val peerRelayId: String,
-    val text: String,
-    val byteCount: Int,
-    val localTimeMs: Long,
-    val senderTimeMs: Long,
-    val sendNote: String? = null,
-)
-
-data class Phase1UiState(
+data class Phase2UiState(
     val transportState: TransportState = TransportState.Stopped,
-    val relayId: String = "",
+    val engineStats: EngineStats = EngineStats(),
     val connectedPeers: Map<String, String> = emptyMap(),
+    val discoveredPeers: Map<String, String> = emptyMap(),
+    val frames: List<RelayFrameEntity> = emptyList(),
     val draftText: String = "",
-    val messages: List<ChatEntry> = emptyList(),
-    val droppedFrames: Int = 0,
-    val missingPermissions: List<String> = emptyList(),
+    val hopLimit: Int = MeshConstants.MVP_DEFAULT_HOP_LIMIT,
+    val missingNearbyPermissions: List<String> = emptyList(),
+    val missingNotificationPermission: Boolean = false,
     val permissionDeniedOnce: Boolean = false,
     val gmsAvailable: Boolean = true,
     val bluetoothEnabled: Boolean = true,
     val statusNote: String? = null,
+    val debugEnabled: Boolean = false,
+    val blockedPrefixes: Set<String> = emptySet(),
+    val roleLabel: String = "A",
 )
 
 class MainViewModel(
-    private val transport: MeshTransport,
+    private val app: ResQMeshApp,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(Phase1UiState())
-    val uiState: StateFlow<Phase1UiState> = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(
+        Phase2UiState(
+            debugEnabled = app.peerBlocklist.isDebugEnabled,
+            blockedPrefixes = app.peerBlocklist.blockedPrefixes.value,
+            roleLabel = app.peerBlocklist.roleLabel.value,
+        ),
+    )
+    val uiState: StateFlow<Phase2UiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            transport.state.collect { state ->
-                _uiState.update { it.copy(transportState = state) }
-            }
-        }
-        viewModelScope.launch {
-            transport.connectedPeers.collect { peers ->
-                _uiState.update { it.copy(connectedPeers = peers) }
-            }
-        }
-        viewModelScope.launch {
-            transport.incoming.collect { payload ->
-                val decoded = Phase1MessageCodec.decode(payload.bytes)
-                if (decoded == null) {
-                    _uiState.update { it.copy(droppedFrames = it.droppedFrames + 1) }
-                    return@collect
+            combine(
+                app.transport.state,
+                app.transport.connectedPeers,
+                app.transport.discoveredPeers,
+                app.syncEngine.stats,
+            ) { tState, connected, discovered, eStats ->
+                listOf(tState, connected, discovered, eStats)
+            }.collect { tuple ->
+                @Suppress("UNCHECKED_CAST")
+                _uiState.update {
+                    it.copy(
+                        transportState = tuple[0] as TransportState,
+                        connectedPeers = tuple[1] as Map<String, String>,
+                        discoveredPeers = tuple[2] as Map<String, String>,
+                        engineStats = tuple[3] as EngineStats,
+                    )
                 }
-                val entry = ChatEntry(
-                    idHex = decoded.idHex,
-                    direction = MessageDirection.RECEIVED,
-                    peerRelayId = payload.fromRelayId,
-                    text = decoded.text,
-                    byteCount = payload.bytes.size,
-                    localTimeMs = payload.receivedAtMs,
-                    senderTimeMs = decoded.sentAtMs,
-                )
-                _uiState.update { it.copy(messages = listOf(entry) + it.messages) }
+            }
+        }
+        viewModelScope.launch {
+            app.repository.frames.collect { rows ->
+                _uiState.update { it.copy(frames = rows) }
+            }
+        }
+        viewModelScope.launch {
+            app.peerBlocklist.blockedPrefixes.collect { blocked ->
+                _uiState.update { it.copy(blockedPrefixes = blocked) }
+            }
+        }
+        viewModelScope.launch {
+            app.peerBlocklist.roleLabel.collect { role ->
+                _uiState.update { it.copy(roleLabel = role) }
             }
         }
     }
 
     fun updateEnvironment(
-        missingPermissions: List<String>,
+        missingNearby: List<String>,
+        missingNotif: Boolean,
         gmsAvailable: Boolean,
         bluetoothEnabled: Boolean,
     ) {
         _uiState.update {
             it.copy(
-                missingPermissions = missingPermissions,
+                missingNearbyPermissions = missingNearby,
+                missingNotificationPermission = missingNotif,
                 gmsAvailable = gmsAvailable,
                 bluetoothEnabled = bluetoothEnabled,
             )
@@ -101,86 +106,88 @@ class MainViewModel(
     }
 
     fun onDraftChanged(text: String) {
-        _uiState.update { it.copy(draftText = text.take(Phase1MessageCodec.MAX_TEXT_CHARS)) }
+        _uiState.update { it.copy(draftText = text.take(500)) }
     }
 
-    fun startLink() {
-        val current = _uiState.value
-        if (!current.gmsAvailable) {
-            _uiState.update { it.copy(statusNote = "Google Play Services unavailable.") }
-            return
-        }
-        if (current.missingPermissions.isNotEmpty()) {
-            _uiState.update { it.copy(statusNote = "Grant nearby permissions first.") }
-            return
-        }
-        if (!current.bluetoothEnabled) {
-            _uiState.update { it.copy(statusNote = "Turn on Bluetooth first.") }
-            return
-        }
-        val relayId = RelayIdGenerator.nextRelayId()
-        _uiState.update { it.copy(relayId = relayId, statusNote = null) }
-        transport.start(MeshTransport.SERVICE_ID_LIVE, relayId)
+    fun onHopLimitChanged(hops: Int) {
+        _uiState.update { it.copy(hopLimit = hops.coerceIn(1, MeshConstants.MAX_HOP_LIMIT)) }
     }
 
-    fun stopLink() {
-        transport.stop()
-        _uiState.update { it.copy(statusNote = null) }
-    }
-
-    fun sendMessage() {
+    fun queueOwnMessage() {
         val snapshot = _uiState.value
         val text = snapshot.draftText.trim()
-        if (text.isEmpty() || snapshot.connectedPeers.isEmpty()) return
-
-        val msg = Phase1MessageCodec.newMessage(text)
-        val encoded = try {
-            Phase1MessageCodec.encode(msg)
-        } catch (e: IllegalArgumentException) {
-            _uiState.update { it.copy(statusNote = e.message) }
-            return
-        }
-
+        if (text.isEmpty()) return
         _uiState.update { it.copy(draftText = "", statusNote = null) }
-
         viewModelScope.launch {
-            var sentCount = 0
-            val failures = mutableListOf<String>()
-            for ((endpointId, relayId) in snapshot.connectedPeers) {
-                val res = transport.send(endpointId, encoded)
-                if (res.sent) {
-                    sentCount++
-                } else {
-                    failures.add("$relayId: ${res.reason ?: "failed"}")
-                }
-            }
-            val note = when {
-                failures.isEmpty() -> "Sent to $sentCount peer(s)"
-                else -> "Sent $sentCount, failed: ${failures.joinToString()}"
-            }
-            val entry = ChatEntry(
-                idHex = msg.idHex,
-                direction = MessageDirection.SENT,
-                peerRelayId = snapshot.connectedPeers.values.joinToString(", "),
-                text = msg.text,
-                byteCount = encoded.size,
-                localTimeMs = msg.sentAtMs,
-                senderTimeMs = msg.sentAtMs,
-                sendNote = note,
+            val hash = app.syncEngine.createAndQueueOwnMessage(
+                text = text,
+                hopLimit = snapshot.hopLimit,
             )
-            _uiState.update { it.copy(messages = listOf(entry) + it.messages) }
+            _uiState.update { it.copy(statusNote = "Saved locally (${hash.take(8)}). Relaying when peer connects.") }
         }
     }
 
-    override fun onCleared() {
-        transport.stop()
-        super.onCleared()
+    fun injectWrongClockTest() {
+        if (!app.peerBlocklist.isDebugEnabled) return
+        viewModelScope.launch {
+            val hash = app.syncEngine.createAndQueueOwnMessage(
+                text = "[DEBUG 1970 CLOCK] Test SOS",
+                hopLimit = _uiState.value.hopLimit,
+                customCreatedAtSec = 86_400L, // 1970-01-02
+            )
+            _uiState.update { it.copy(statusNote = "Queued wrong-clock SOS (${hash.take(8)}).") }
+        }
     }
 
-    class Factory(private val transport: MeshTransport) : ViewModelProvider.Factory {
+    fun injectControlFrameTest() {
+        if (!app.peerBlocklist.isDebugEnabled) return
+        viewModelScope.launch {
+            val hash = app.syncEngine.createAndQueueOwnMessage(
+                text = "[DEBUG CTRL] Priority test packet",
+                hopLimit = _uiState.value.hopLimit,
+                isControl = true,
+            )
+            _uiState.update { it.copy(statusNote = "Queued test control frame (${hash.take(8)}).") }
+        }
+    }
+
+    fun setRoleLabel(role: String) {
+        app.peerBlocklist.setRoleLabel(role)
+    }
+
+    fun setPeerBlocked(prefix: String, blocked: Boolean) {
+        app.peerBlocklist.setBlocked(prefix, blocked)
+    }
+
+    fun clearBlocklist() {
+        app.peerBlocklist.clear()
+    }
+
+    fun setPauseAutoRotateForDebug(paused: Boolean) {
+        if (!app.peerBlocklist.isDebugEnabled) return
+        app.syncEngine.setDebugPauseAutoRotate(paused)
+    }
+
+    fun rotateRelayIdNow() {
+        app.syncEngine.rotateRelayIdNow()
+    }
+
+    fun clearStorageForTest() {
+        if (!app.peerBlocklist.isDebugEnabled) return
+        viewModelScope.launch {
+            app.repository.clearAllForTest()
+            _uiState.update { it.copy(statusNote = "Cleared Room frames and metric events.") }
+        }
+    }
+
+    suspend fun buildCsvExport(): String = app.repository.exportMetricsCsv()
+
+    suspend fun buildJsonExport(): String = app.repository.exportMetricsJson()
+
+    class Factory(private val app: ResQMeshApp) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return MainViewModel(transport) as T
+            return MainViewModel(app) as T
         }
     }
 }

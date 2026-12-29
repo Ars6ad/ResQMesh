@@ -10,23 +10,31 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.resqmesh.app.permissions.MeshPermissions
-import org.resqmesh.app.transport.NearbyClusterTransport
+import org.resqmesh.app.service.MeshForegroundService
 import org.resqmesh.app.ui.MainScreen
 import org.resqmesh.app.ui.MainViewModel
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
+    private val app: ResQMeshApp
+        get() = application as ResQMeshApp
+
     private val viewModel: MainViewModel by viewModels {
-        MainViewModel.Factory(NearbyClusterTransport(applicationContext))
+        MainViewModel.Factory(app)
     }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        val deniedAny = results.values.any { granted -> !granted }
-        if (deniedAny) {
+    ) {
+        if (MeshPermissions.missingNearbyPermissions(this).isNotEmpty()) {
             viewModel.markPermissionDenied()
         }
         refreshEnvironment()
@@ -42,15 +50,28 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     state = state,
                     onCall112 = ::openEmergencyDialer,
-                    onRequestPermissions = ::requestNearbyPermissions,
+                    onRequestPermissions = ::requestPermissionsFlow,
                     onOpenSettings = ::openAppSettings,
-                    onStartLink = {
+                    onStartEmergencyMode = {
                         refreshEnvironment()
-                        viewModel.startLink()
+                        MeshForegroundService.start(this)
                     },
-                    onStopLink = viewModel::stopLink,
+                    onPauseRelay = {
+                        MeshForegroundService.stop(this)
+                    },
                     onDraftChanged = viewModel::onDraftChanged,
-                    onSendMessage = viewModel::sendMessage,
+                    onHopLimitChanged = viewModel::onHopLimitChanged,
+                    onQueueMessage = viewModel::queueOwnMessage,
+                    onSetRole = viewModel::setRoleLabel,
+                    onSetBlocked = viewModel::setPeerBlocked,
+                    onClearBlocklist = viewModel::clearBlocklist,
+                    onTogglePauseAutoRotate = viewModel::setPauseAutoRotateForDebug,
+                    onRotateNow = viewModel::rotateRelayIdNow,
+                    onInjectWrongClock = viewModel::injectWrongClockTest,
+                    onInjectControlFrame = viewModel::injectControlFrameTest,
+                    onExportCsv = { shareMetrics("csv", "text/csv") },
+                    onExportJson = { shareMetrics("json", "application/json") },
+                    onClearStorage = viewModel::clearStorageForTest,
                 )
             }
         }
@@ -63,18 +84,41 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshEnvironment() {
         viewModel.updateEnvironment(
-            missingPermissions = MeshPermissions.missingPermissions(this),
+            missingNearby = MeshPermissions.missingNearbyPermissions(this),
+            missingNotif = MeshPermissions.missingNotificationPermission(this),
             gmsAvailable = MeshPermissions.isPlayServicesAvailable(this),
             bluetoothEnabled = MeshPermissions.isBluetoothEnabled(this),
         )
     }
 
-    private fun requestNearbyPermissions() {
-        val missing = MeshPermissions.missingPermissions(this)
-        if (missing.isNotEmpty()) {
-            permissionLauncher.launch(missing.toTypedArray())
+    private fun requestPermissionsFlow() {
+        val toRequest = MeshPermissions.allRequestedPermissions().filter { perm ->
+            checkSelfPermission(perm) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (toRequest.isNotEmpty()) {
+            permissionLauncher.launch(toRequest.toTypedArray())
         } else {
             refreshEnvironment()
+        }
+    }
+
+    private fun shareMetrics(ext: String, mime: String) {
+        lifecycleScope.launch {
+            val content = withContext(Dispatchers.IO) {
+                if (ext == "csv") viewModel.buildCsvExport() else viewModel.buildJsonExport()
+            }
+            val role = app.peerBlocklist.roleLabel.value.ifEmpty { "node" }
+            val dir = File(cacheDir, "metrics").apply { mkdirs() }
+            val file = File(dir, "resqmesh_${role}_${System.currentTimeMillis()}.$ext")
+            withContext(Dispatchers.IO) { file.writeText(content) }
+
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", file)
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Export ResQMesh Metrics ($ext)"))
         }
     }
 
