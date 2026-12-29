@@ -25,16 +25,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.resqmesh.app.BuildConfig
+import org.resqmesh.app.mesh.RateLimiter
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 /**
  * Google Nearby Connections implementation using Strategy.P2P_CLUSTER.
- * Phase 1 keeps the link simple for 2-phone offline testing; Phase 2 adds duty-cycling,
- * relay_id rotation, foreground service lifecycle, and ID-summary sync on top of this class.
+ * Phase 2 integrates:
+ * - bidirectional debug-only PeerBlocklist (strict no-op in release builds),
+ * - Layer 1/2 connection cooldown & global accepts/min via RateLimiter,
+ * - discovered peer tracking for one-tap debug blocking,
+ * - active transfer counter so relay_id rotation never cuts off an in-flight send.
  */
 class NearbyClusterTransport(
     context: Context,
+    private val peerBlocklist: PeerBlocklist,
+    private val rateLimiter: RateLimiter,
 ) : MeshTransport {
 
     private val client: ConnectionsClient = Nearby.getConnectionsClient(context.applicationContext)
@@ -45,11 +52,18 @@ class NearbyClusterTransport(
     private val _connectedPeers = MutableStateFlow<Map<String, String>>(emptyMap())
     override val connectedPeers: StateFlow<Map<String, String>> = _connectedPeers.asStateFlow()
 
-    private val _incoming = MutableSharedFlow<IncomingPayload>(extraBufferCapacity = 32)
+    private val _discoveredPeers = MutableStateFlow<Map<String, String>>(emptyMap())
+    override val discoveredPeers: StateFlow<Map<String, String>> = _discoveredPeers.asStateFlow()
+
+    private val _incoming = MutableSharedFlow<IncomingPayload>(extraBufferCapacity = 64)
     override val incoming: SharedFlow<IncomingPayload> = _incoming.asSharedFlow()
 
     private val pendingRelayIds = ConcurrentHashMap<String, String>()
     private val inFlightConnections = ConcurrentHashMap.newKeySet<String>()
+    private val activeSends = AtomicInteger(0)
+
+    override val isTransferActive: Boolean
+        get() = activeSends.get() > 0 || inFlightConnections.isNotEmpty()
 
     @Volatile
     private var activeRelayId: String = ""
@@ -85,13 +99,28 @@ class NearbyClusterTransport(
 
     private val connectionLifecycleCallback = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
-            pendingRelayIds[endpointId] = info.endpointName
+            val remoteRelayId = info.endpointName
+            recordDiscoveredPeer(remoteRelayId, endpointId)
+
+            if (peerBlocklist.isBlocked(remoteRelayId)) {
+                logDebug("Rejecting blocked peer $remoteRelayId (debug blocklist)")
+                rejectAndCleanup(endpointId)
+                return
+            }
+
+            // Enforce incoming connection cooldown + global accepts/min for non-self-initiated links.
+            val wasInitiatedHere = inFlightConnections.contains(endpointId)
+            if (!wasInitiatedHere && !rateLimiter.tryAcceptConnection(remoteRelayId)) {
+                logDebug("Rejecting $remoteRelayId (cooldown or global conn/min limit)")
+                rejectAndCleanup(endpointId)
+                return
+            }
+
+            pendingRelayIds[endpointId] = remoteRelayId
             val activeCount = _connectedPeers.value.size + pendingRelayIds.size
             if (activeCount > MeshTransport.MAX_CONCURRENT_CONNECTIONS) {
                 logDebug("Rejecting $endpointId: connection cap reached")
-                pendingRelayIds.remove(endpointId)
-                inFlightConnections.remove(endpointId)
-                client.rejectConnection(endpointId)
+                rejectAndCleanup(endpointId)
                 return
             }
             client.acceptConnection(endpointId, payloadCallback)
@@ -107,6 +136,7 @@ class NearbyClusterTransport(
             val remoteRelayId = pendingRelayIds.remove(endpointId) ?: "unknown"
             when (result.status.statusCode) {
                 ConnectionsStatusCodes.STATUS_OK -> {
+                    rateLimiter.onEncounterStarted(remoteRelayId)
                     _connectedPeers.update { it + (endpointId to remoteRelayId) }
                     updateRunningState()
                     logDebug("Connected to peer $endpointId (relay=$remoteRelayId)")
@@ -121,18 +151,15 @@ class NearbyClusterTransport(
         override fun onDisconnected(endpointId: String) {
             pendingRelayIds.remove(endpointId)
             inFlightConnections.remove(endpointId)
-            var removed = false
+            var disconnectedRelayId: String? = null
             _connectedPeers.update { current ->
-                if (current.containsKey(endpointId)) {
-                    removed = true
-                    current - endpointId
-                } else {
-                    current
-                }
+                disconnectedRelayId = current[endpointId]
+                if (disconnectedRelayId != null) current - endpointId else current
             }
-            if (removed) {
+            disconnectedRelayId?.let { relayId ->
+                rateLimiter.onEncounterClosed(relayId)
                 updateRunningState()
-                logDebug("Disconnected from peer $endpointId")
+                logDebug("Disconnected from peer $endpointId (relay=$relayId)")
             }
         }
     }
@@ -140,15 +167,26 @@ class NearbyClusterTransport(
     private val endpointDiscoveryCallback = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
             if (!started) return
+            val remoteRelayId = info.endpointName
+            recordDiscoveredPeer(remoteRelayId, endpointId)
+
+            if (peerBlocklist.isBlocked(remoteRelayId)) {
+                logDebug("Skipping blocked peer $remoteRelayId (debug blocklist)")
+                return
+            }
             if (_connectedPeers.value.containsKey(endpointId)) return
             if (_connectedPeers.value.size >= MeshTransport.MAX_CONCURRENT_CONNECTIONS) return
-            if (!RelayIdGenerator.shouldInitiateConnection(activeRelayId, info.endpointName)) {
-                logDebug("Deferring initiation to ${info.endpointName} (tie-breaker)")
+            if (rateLimiter.isPeerOnCooldown(remoteRelayId)) {
+                logDebug("Skipping $remoteRelayId (cooldown active)")
+                return
+            }
+            if (!RelayIdGenerator.shouldInitiateConnection(activeRelayId, remoteRelayId)) {
+                logDebug("Deferring initiation to $remoteRelayId (tie-breaker)")
                 return
             }
             if (!inFlightConnections.add(endpointId)) return
 
-            pendingRelayIds[endpointId] = info.endpointName
+            pendingRelayIds[endpointId] = remoteRelayId
             client.requestConnection(activeRelayId, endpointId, connectionLifecycleCallback)
                 .addOnFailureListener { e ->
                     logDebug("requestConnection failed for $endpointId: ${e.message}")
@@ -221,14 +259,36 @@ class NearbyClusterTransport(
             return SendResult(false, "Peer is not connected")
         }
 
-        return suspendCancellableCoroutine { cont ->
-            client.sendPayload(endpointId, Payload.fromBytes(bytes))
-                .addOnSuccessListener {
-                    if (cont.isActive) cont.resume(SendResult(true))
-                }
-                .addOnFailureListener { e ->
-                    if (cont.isActive) cont.resume(SendResult(false, e.message ?: "Send failed"))
-                }
+        activeSends.incrementAndGet()
+        try {
+            return suspendCancellableCoroutine { cont ->
+                client.sendPayload(endpointId, Payload.fromBytes(bytes))
+                    .addOnSuccessListener {
+                        if (cont.isActive) cont.resume(SendResult(true))
+                    }
+                    .addOnFailureListener { e ->
+                        if (cont.isActive) cont.resume(SendResult(false, e.message ?: "Send failed"))
+                    }
+            }
+        } finally {
+            activeSends.decrementAndGet()
+        }
+    }
+
+    private fun rejectAndCleanup(endpointId: String) {
+        pendingRelayIds.remove(endpointId)
+        inFlightConnections.remove(endpointId)
+        client.rejectConnection(endpointId)
+    }
+
+    private fun recordDiscoveredPeer(relayId: String, endpointId: String) {
+        _discoveredPeers.update { current ->
+            val trimmed = if (current.size >= 32 && !current.containsKey(relayId)) {
+                current.entries.drop(1).associate { it.key to it.value }
+            } else {
+                current
+            }
+            trimmed + (relayId to endpointId)
         }
     }
 

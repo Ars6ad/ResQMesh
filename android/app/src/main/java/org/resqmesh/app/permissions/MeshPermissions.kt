@@ -12,10 +12,10 @@ import com.google.android.gms.common.GoogleApiAvailability
 object MeshPermissions {
 
     /**
-     * Runtime permissions needed by Nearby Connections (P2P_CLUSTER) for the device's API level.
-     * Note: API 33+ never requests Location for Nearby discovery (neverForLocation flags).
+     * Runtime permissions strictly needed by Nearby Connections (P2P_CLUSTER).
+     * API 33+ never requests Location for Nearby discovery (neverForLocation flags).
      */
-    fun requiredRuntimePermissions(): Array<String> {
+    fun requiredNearbyPermissions(): Array<String> {
         return when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN,
@@ -37,10 +37,30 @@ object MeshPermissions {
         }
     }
 
-    fun missingPermissions(context: Context): List<String> {
-        return requiredRuntimePermissions().filter { perm ->
+    /**
+     * All runtime permissions to request from the user (Nearby + POST_NOTIFICATIONS on API 33+).
+     * Denying POST_NOTIFICATIONS never blocks the relay itself.
+     */
+    fun allRequestedPermissions(): Array<String> {
+        val base = requiredNearbyPermissions().toMutableList()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            base.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return base.toTypedArray()
+    }
+
+    fun missingNearbyPermissions(context: Context): List<String> {
+        return requiredNearbyPermissions().filter { perm ->
             ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
         }
+    }
+
+    fun missingNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED
     }
 
     fun isPlayServicesAvailable(context: Context): Boolean {

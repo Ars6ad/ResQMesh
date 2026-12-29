@@ -2,6 +2,7 @@ package org.resqmesh.app.transport
 
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.resqmesh.app.mesh.MeshConstants
 
 /**
  * Transport abstraction so Google Nearby Connections can be replaced or simulated
@@ -10,7 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
 interface MeshTransport {
     val state: StateFlow<TransportState>
     val connectedPeers: StateFlow<Map<String, String>> // endpointId -> relayId
+    val discoveredPeers: StateFlow<Map<String, String>> // recently seen relayId -> endpointId
     val incoming: SharedFlow<IncomingPayload>
+    val isTransferActive: Boolean
 
     fun start(serviceId: String, relayId: String)
     fun stop()
@@ -19,7 +22,7 @@ interface MeshTransport {
     companion object {
         const val SERVICE_ID_LIVE = "org.resqmesh.live.v1"
         const val SERVICE_ID_PRACTICE = "org.resqmesh.practice.v1"
-        const val MAX_FRAME_BYTES = 4096
+        const val MAX_FRAME_BYTES = MeshConstants.MAX_FRAME_BYTES
         const val MAX_CONCURRENT_CONNECTIONS = 3
     }
 }
