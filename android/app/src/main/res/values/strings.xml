@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ResQMesh</string>
+    <string name="phase1_banner">Phase 1 test link — unencrypted test messages only. Not for real emergencies. Call 112 when reachable.</string>
+    <string name="call_112">CALL 112</string>
+    <string name="permission_rationale">ResQMesh needs nearby Bluetooth and Wi-Fi permissions to discover and connect to another phone with no internet. It does not read your name, contacts, or phone number.</string>
+    <string name="grant_permissions">Grant Permissions</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="permission_denied_note">Permissions denied. Nearby link cannot start until Bluetooth/Wi-Fi permissions are granted. You can still call 112.</string>
+    <string name="gms_unavailable">Google Play Services is unavailable on this phone. Nearby Connections requires Play Services (see docs/KNOWN_LIMITATIONS.md).</string>
+    <string name="bluetooth_off">Bluetooth is turned off. Turn on Bluetooth to discover nearby phones.</string>
+    <string name="start_link">Start Link</string>
+    <string name="stop_link">Stop Link</string>
+    <string name="relay_id_label">Local relay ID: %1$s</string>
+    <string name="peers_connected">Connected peers: %1$d</string>
+    <string name="message_placeholder">Type a test message (max 500 chars)</string>
+    <string name="send_message">Send</string>
+    <string name="no_peers_hint">Connect two phones first (both tap Start Link).</string>
+    <string name="messages_heading">Messages (%1$d)</string>
+    <string name="messages_empty">No messages yet.</string>
+</resources>
