@@ -1,0 +1,3 @@
+# Ensure shell scripts and Gradle wrapper stay LF so Linux CI runners execute them cleanly.
+android/gradlew text eol=lf
+*.sh text eol=lf
