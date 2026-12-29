@@ -30,104 +30,87 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 /**
- * DEBUG-ONLY control panel (peer blocklist, wrong-clock injection, metrics export).
- * Excluded from release builds by src/release/java/org/resqmesh/app/ui/DebugPanelSection.kt.
+ * DEBUG-ONLY Developer switch + verification panel (completely excluded from release builds).
+ * Off by default so main screens show plain words and hide technical numbers.
  */
+@Composable
+fun DeveloperToggleRow(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Developer",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Switch(checked = enabled, onCheckedChange = onToggle)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DebugPanelSection(
-    state: Phase2UiState,
+    state: Phase3UiState,
     onSetRole: (String) -> Unit,
     onSetBlocked: (String, Boolean) -> Unit,
     onClearBlocklist: () -> Unit,
     onTogglePauseAutoRotate: (Boolean) -> Unit,
     onRotateNow: () -> Unit,
     onInjectWrongClock: () -> Unit,
-    onInjectControlFrame: () -> Unit,
+    onSendDebugAlert: () -> Unit,
+    onSendDebugAck: () -> Unit,
+    onInjectForgedAlert: () -> Unit,
+    onInjectPracticeOnLive: () -> Unit,
+    onInjectBadPow: () -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onClearStorage: () -> Unit,
 ) {
+    if (!state.developerMode) return
+
     var manualPrefix by remember { mutableStateOf("") }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFFECEFF1)),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "DEBUG ONLY (excluded from release builds)",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF37474F),
             )
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Role:", style = MaterialTheme.typography.bodySmall)
                 listOf("A", "B", "C", "D").forEach { role ->
-                    FilterChip(
-                        selected = state.roleLabel == role,
-                        onClick = { onSetRole(role) },
-                        label = { Text(role) },
-                    )
+                    FilterChip(selected = state.roleLabel == role, onClick = { onSetRole(role) }, label = { Text(role) })
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Pause relay_id auto-rotation (for blocklist test)",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = state.engineStats.pauseAutoRotateForDebug,
-                    onCheckedChange = onTogglePauseAutoRotate,
-                )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Pause relay_id auto-rotation", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                Switch(checked = state.engineStats.pauseAutoRotateForDebug, onCheckedChange = onTogglePauseAutoRotate)
             }
-
-            Text(
-                text = "Peer Blocklist (recently seen relay_ids — tap to block/unblock):",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            if (state.discoveredPeers.isEmpty()) {
-                Text("No peers seen yet.", style = MaterialTheme.typography.labelSmall)
-            } else {
+            Text("Peer Blocklist:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            if (state.discoveredPeers.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     state.discoveredPeers.keys.sorted().forEach { relayId ->
                         val blocked = state.blockedPrefixes.any { relayId.startsWith(it) }
                         FilterChip(
                             selected = blocked,
                             onClick = { onSetBlocked(relayId, !blocked) },
-                            label = {
-                                Text(
-                                    text = (if (blocked) "BLOCKED " else "") + relayId.take(8),
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            },
+                            label = { Text((if (blocked) "BLK " else "") + relayId.take(8), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall) },
                         )
                     }
                 }
             }
-            if (state.blockedPrefixes.isNotEmpty()) {
-                Text(
-                    text = "Blocked: ${state.blockedPrefixes.joinToString(", ") { it.take(8) }}",
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = manualPrefix,
@@ -137,21 +120,21 @@ fun DebugPanelSection(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                OutlinedButton(
-                    onClick = {
-                        onSetBlocked(manualPrefix, true)
-                        manualPrefix = ""
-                    },
-                    enabled = manualPrefix.isNotBlank(),
-                ) { Text("Block") }
+                OutlinedButton(onClick = { onSetBlocked(manualPrefix, true); manualPrefix = "" }, enabled = manualPrefix.isNotBlank()) { Text("Block") }
                 Spacer(modifier = Modifier.width(4.dp))
                 OutlinedButton(onClick = onClearBlocklist) { Text("Clear") }
             }
-
+            Text("Phase 3 Crypto & Attack Self-Tests:", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onSendDebugAlert) { Text("Valid Alert") }
+                OutlinedButton(onClick = onSendDebugAck) { Text("Valid ACK") }
+                OutlinedButton(onClick = onInjectForgedAlert) { Text("Forged Alert") }
+                OutlinedButton(onClick = onInjectPracticeOnLive) { Text("Practice->Live") }
+                OutlinedButton(onClick = onInjectBadPow) { Text("Bad PoW SOS") }
+                OutlinedButton(onClick = onInjectWrongClock) { Text("1970 Clock SOS") }
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = onRotateNow) { Text("Rotate ID") }
-                OutlinedButton(onClick = onInjectWrongClock) { Text("Test 1970 Clock") }
-                OutlinedButton(onClick = onInjectControlFrame) { Text("Test Ctrl Frame") }
                 OutlinedButton(onClick = onExportCsv) { Text("Export CSV") }
                 OutlinedButton(onClick = onExportJson) { Text("Export JSON") }
                 OutlinedButton(onClick = onClearStorage) { Text("Clear DB") }

@@ -9,17 +9,14 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface RelayFrameDao {
 
-    @Query("SELECT * FROM relay_frames ORDER BY localReceivedAtMs DESC")
-    fun observeAll(): Flow<List<RelayFrameEntity>>
+    @Query("SELECT * FROM relay_frames WHERE domainTag = :domainTag ORDER BY localReceivedAtMs DESC")
+    fun observeByDomain(domainTag: Int): Flow<List<RelayFrameEntity>>
 
     @Query("SELECT EXISTS(SELECT 1 FROM relay_frames WHERE dedupHash = :dedupHash)")
     suspend fun exists(dedupHash: String): Boolean
 
-    @Query("SELECT * FROM relay_frames WHERE dedupHash = :dedupHash LIMIT 1")
-    suspend fun getByHash(dedupHash: String): RelayFrameEntity?
-
-    @Query("SELECT dedupHash FROM relay_frames WHERE dedupHash IN (:hashes)")
-    suspend fun findExistingHashes(hashes: List<String>): List<String>
+    @Query("SELECT dedupHash FROM relay_frames WHERE domainTag = :domainTag AND dedupHash IN (:hashes)")
+    suspend fun findExistingHashes(domainTag: Int, hashes: List<String>): List<String>
 
     @Query(
         """
@@ -36,13 +33,13 @@ interface RelayFrameDao {
     @Query(
         """
         SELECT * FROM relay_frames
-        WHERE dedupHash IN (:hashes) AND hopLimit > 0
+        WHERE domainTag = :domainTag AND dedupHash IN (:hashes) AND hopLimit > 0
         """,
     )
-    suspend fun getForwardableByHashes(hashes: List<String>): List<RelayFrameEntity>
+    suspend fun getForwardableByHashes(domainTag: Int, hashes: List<String>): List<RelayFrameEntity>
 
-    @Query("SELECT * FROM relay_frames WHERE partition = :partition")
-    suspend fun getByPartition(partition: String): List<RelayFrameEntity>
+    @Query("SELECT * FROM relay_frames WHERE domainTag = :domainTag AND partition = :partition")
+    suspend fun getByPartition(domainTag: Int, partition: String): List<RelayFrameEntity>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(entity: RelayFrameEntity): Long
@@ -70,9 +67,6 @@ interface MetricEventDao {
     @Query("SELECT * FROM metric_events ORDER BY timestampMs ASC")
     suspend fun getAllAsc(): List<MetricEventEntity>
 
-    @Query("SELECT COUNT(*) FROM metric_events WHERE eventType = :eventType")
-    fun observeCountByType(eventType: String): Flow<Int>
-
     @Query("SELECT * FROM metric_events ORDER BY timestampMs DESC LIMIT 200")
     fun observeRecent(): Flow<List<MetricEventEntity>>
 
@@ -80,5 +74,46 @@ interface MetricEventDao {
     suspend fun insert(event: MetricEventEntity)
 
     @Query("DELETE FROM metric_events")
+    suspend fun clearAll()
+}
+
+@Dao
+interface VerifiedAlertDao {
+
+    @Query("SELECT * FROM verified_alerts WHERE domainTag = :domainTag ORDER BY severityCode DESC, createdAtSec DESC")
+    fun observeByDomain(domainTag: Int): Flow<List<VerifiedAlertEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(alert: VerifiedAlertEntity): Long
+
+    @Query("DELETE FROM verified_alerts")
+    suspend fun clearAll()
+}
+
+@Dao
+interface OwnSosStatusDao {
+
+    @Query("SELECT * FROM own_sos_status WHERE domainTag = :domainTag ORDER BY createdAtSec DESC, rowid DESC")
+    fun observeByDomain(domainTag: Int): Flow<List<OwnSosStatusEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: OwnSosStatusEntity)
+
+    @Query("UPDATE own_sos_status SET statusStep = 2 WHERE dedupHash = :dedupHash AND statusStep < 2")
+    suspend fun markHandedToPeer(dedupHash: String)
+
+    @Query(
+        """
+        UPDATE own_sos_status
+        SET statusStep = :newStep, ackNote = :note
+        WHERE domainTag = :domainTag AND ackTokenHex = :ackTokenHex AND statusStep < :newStep
+        """,
+    )
+    suspend fun applySignedAck(domainTag: Int, ackTokenHex: String, newStep: Int, note: String): Int
+
+    @Query("SELECT ackTokenHex FROM own_sos_status WHERE domainTag = :domainTag ORDER BY rowid DESC LIMIT 1")
+    suspend fun latestAckToken(domainTag: Int): String?
+
+    @Query("DELETE FROM own_sos_status")
     suspend fun clearAll()
 }

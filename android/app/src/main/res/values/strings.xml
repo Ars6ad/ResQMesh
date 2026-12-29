@@ -1,26 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ResQMesh</string>
-    <string name="phase2_banner">Phase 2 multi-hop relay test — unencrypted test messages only (crypto lands in Phase 3). Not for real emergencies. Call 112 when reachable.</string>
+    <string name="best_effort_banner">Delivery is not guaranteed — it needs nearby phones and an internet connection. Call 112 if you can. Help is only confirmed after a verified reply arrives.</string>
+    <string name="practice_banner">PRACTICE MODE — test messages only. They can never reach the real emergency network.</string>
     <string name="call_112">CALL 112</string>
-    <string name="permission_rationale">ResQMesh needs nearby Bluetooth and Wi-Fi permissions to relay messages with no internet. Notifications show Emergency Mode status. It does not read your name, contacts, or phone number.</string>
-    <string name="grant_permissions">Grant Permissions</string>
+    <string name="permission_rationale">ResQMesh needs nearby Bluetooth and Wi-Fi access to pass messages with no internet. Location is optional for your own SOS. It does not read your name, contacts, or phone number.</string>
+    <string name="grant_permissions">Allow Access</string>
     <string name="open_settings">Open Settings</string>
-    <string name="permission_denied_note">Nearby permissions denied. Relay cannot start until granted. You can still save messages locally and call 112.</string>
-    <string name="notif_denied_note">Notifications denied: Emergency Mode can still run, but you may not see status alerts.</string>
-    <string name="gms_unavailable">Google Play Services is unavailable on this phone. Nearby Connections requires Play Services (see docs/KNOWN_LIMITATIONS.md).</string>
-    <string name="bluetooth_off">Bluetooth is turned off. Turn on Bluetooth to discover nearby phones.</string>
-    <string name="start_emergency_mode">Start Emergency Mode</string>
-    <string name="pause_relay">Pause Relay</string>
-    <string name="message_placeholder">Test SOS message (max 500 chars)</string>
-    <string name="send_message">Save &amp; Queue</string>
-    <string name="messages_heading">Stored Frames (%1$d)</string>
-    <string name="messages_empty">No messages stored yet.</string>
-    <string name="notif_channel_name">Emergency Mode Relay</string>
-    <string name="notif_channel_desc">Shows when ResQMesh is relaying encrypted mesh messages in the background.</string>
-    <string name="notif_active_title">ResQMesh Emergency Mode active</string>
-    <string name="notif_active_body">Relaying Phase 2 test messages. Tap to open.</string>
-    <string name="notif_pause_action">Pause Relay</string>
-    <string name="notif_resume_title">Tap to resume ResQMesh Emergency Mode</string>
-    <string name="notif_resume_body">Phone restarted; automatic resume was blocked by system or permissions.</string>
+    <string name="permission_denied_note">Nearby access is off, so sharing is paused. You can still save an SOS on this phone and call 112.</string>
+    <string name="notif_denied_note">Notifications are off: Emergency Mode can still run, but you may miss alerts.</string>
+    <string name="gms_unavailable">Google Play Services is not available on this phone. ResQMesh cannot connect to nearby phones without it.</string>
+    <string name="bluetooth_off">Bluetooth is off. Turn on Bluetooth to connect with nearby phones.</string>
+    <string name="start_emergency_mode">Turn On Emergency Mode</string>
+    <string name="pause_relay">Turn Off Emergency Mode</string>
+    <string name="message_placeholder">Optional message (max 500 letters)</string>
+    <string name="hold_to_send">HOLD 3s\nSEND SOS</string>
+    <string name="cancel">CANCEL</string>
+    <string name="notif_channel_name">Emergency Mode</string>
+    <string name="notif_channel_desc">Shows when ResQMesh is helping pass messages in the background.</string>
+    <string name="notif_active_title">ResQMesh Emergency Mode is on</string>
+    <string name="notif_active_body">Helping pass protected emergency messages. Tap to open.</string>
+    <string name="notif_pause_action">Turn Off</string>
+    <string name="notif_resume_title">Tap to turn Emergency Mode back on</string>
+    <string name="notif_resume_body">Your phone restarted and could not turn it back on automatically.</string>
 </resources>

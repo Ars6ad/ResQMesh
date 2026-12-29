@@ -4,11 +4,19 @@ import android.app.Application
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import com.goterl.lazysodium.LazySodiumAndroid
+import com.goterl.lazysodium.SodiumAndroid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.resqmesh.app.crypto.AndroidKeystoreKeyVault
+import org.resqmesh.app.crypto.CryptoProvider
+import org.resqmesh.app.crypto.DebugTestControlSigner
+import org.resqmesh.app.crypto.DebugTestControlSignerProvider
+import org.resqmesh.app.crypto.LazysodiumCryptoProvider
 import org.resqmesh.app.mesh.RateLimiter
 import org.resqmesh.app.mesh.RelayIdRotator
+import org.resqmesh.app.protocol.DomainKeyRing
 import org.resqmesh.app.service.EmergencyModePrefs
 import org.resqmesh.app.service.MeshSyncEngine
 import org.resqmesh.app.storage.RelayRepository
@@ -17,10 +25,6 @@ import org.resqmesh.app.transport.NearbyClusterTransport
 import org.resqmesh.app.transport.PeerBlocklist
 import org.resqmesh.app.transport.PeerBlocklistProvider
 
-/**
- * Shared application-level container so MainActivity, MainViewModel, and MeshForegroundService
- * operate on the exact same database, transport, rate limiter, and sync engine.
- */
 class ResQMeshApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -28,6 +32,12 @@ class ResQMeshApp : Application() {
     lateinit var emergencyPrefs: EmergencyModePrefs
         private set
     lateinit var peerBlocklist: PeerBlocklist
+        private set
+    lateinit var debugSigner: DebugTestControlSigner
+        private set
+    lateinit var crypto: CryptoProvider
+        private set
+    lateinit var keyVault: AndroidKeystoreKeyVault
         private set
     lateinit var database: ResQMeshDatabase
         private set
@@ -46,12 +56,17 @@ class ResQMeshApp : Application() {
         super.onCreate()
         emergencyPrefs = EmergencyModePrefs(this)
         peerBlocklist = PeerBlocklistProvider.create(this)
+        debugSigner = DebugTestControlSignerProvider.get()
+        crypto = LazysodiumCryptoProvider(LazySodiumAndroid(SodiumAndroid()))
+        keyVault = AndroidKeystoreKeyVault(this, crypto)
         database = ResQMeshDatabase.build(this)
         rateLimiter = RateLimiter()
         rotator = RelayIdRotator()
         repository = RelayRepository(
             frameDao = database.relayFrameDao(),
             metricDao = database.metricEventDao(),
+            alertDao = database.verifiedAlertDao(),
+            ownSosDao = database.ownSosStatusDao(),
             roleProvider = { peerBlocklist.roleLabel.value },
             batteryProvider = { readBatteryStatus().first },
         )
@@ -63,6 +78,10 @@ class ResQMeshApp : Application() {
         syncEngine = MeshSyncEngine(
             transport = transport,
             repository = repository,
+            crypto = crypto,
+            keyVault = keyVault,
+            liveKeyRing = DomainKeyRing.forLive(crypto),
+            practiceKeyRing = DomainKeyRing.forPractice(crypto),
             rateLimiter = rateLimiter,
             rotator = rotator,
             scope = appScope,

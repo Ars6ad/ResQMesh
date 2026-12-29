@@ -1,0 +1,465 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "001e05f3cb1a1d6b5a4639ec2eb33e93",
+    "entities": [
+      {
+        "tableName": "relay_frames",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dedupHash` TEXT NOT NULL, `domainTag` INTEGER NOT NULL, `frameType` INTEGER NOT NULL, `partition` TEXT NOT NULL, `hopLimit` INTEGER NOT NULL, `initialHopLimit` INTEGER NOT NULL, `msgIdHex` TEXT NOT NULL, `textPreview` TEXT NOT NULL, `createdAtSec` INTEGER NOT NULL, `expiresAtSec` INTEGER NOT NULL, `localReceivedAtMs` INTEGER NOT NULL, `localElapsedMs` INTEGER NOT NULL, `rawBytes` BLOB NOT NULL, `byteSize` INTEGER NOT NULL, `timesForwarded` INTEGER NOT NULL, `clockSuspect` INTEGER NOT NULL, `handedToPeer` INTEGER NOT NULL, `originatedHere` INTEGER NOT NULL, `fromRelayId` TEXT NOT NULL, PRIMARY KEY(`dedupHash`))",
+        "fields": [
+          {
+            "fieldPath": "dedupHash",
+            "columnName": "dedupHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "domainTag",
+            "columnName": "domainTag",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "frameType",
+            "columnName": "frameType",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "partition",
+            "columnName": "partition",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hopLimit",
+            "columnName": "hopLimit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "initialHopLimit",
+            "columnName": "initialHopLimit",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "msgIdHex",
+            "columnName": "msgIdHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textPreview",
+            "columnName": "textPreview",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtSec",
+            "columnName": "createdAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAtSec",
+            "columnName": "expiresAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localReceivedAtMs",
+            "columnName": "localReceivedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localElapsedMs",
+            "columnName": "localElapsedMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rawBytes",
+            "columnName": "rawBytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "byteSize",
+            "columnName": "byteSize",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timesForwarded",
+            "columnName": "timesForwarded",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clockSuspect",
+            "columnName": "clockSuspect",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "handedToPeer",
+            "columnName": "handedToPeer",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originatedHere",
+            "columnName": "originatedHere",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fromRelayId",
+            "columnName": "fromRelayId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dedupHash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_relay_frames_partition_localReceivedAtMs",
+            "unique": false,
+            "columnNames": [
+              "partition",
+              "localReceivedAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_relay_frames_partition_localReceivedAtMs` ON `${TABLE_NAME}` (`partition`, `localReceivedAtMs`)"
+          },
+          {
+            "name": "index_relay_frames_domainTag_partition",
+            "unique": false,
+            "columnNames": [
+              "domainTag",
+              "partition"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_relay_frames_domainTag_partition` ON `${TABLE_NAME}` (`domainTag`, `partition`)"
+          }
+        ]
+      },
+      {
+        "tableName": "metric_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timestampMs` INTEGER NOT NULL, `elapsedMs` INTEGER NOT NULL, `roleLabel` TEXT NOT NULL, `eventType` TEXT NOT NULL, `dedupHash` TEXT NOT NULL, `hopLimitRemaining` INTEGER, `peerRelayId` TEXT NOT NULL, `batteryPct` INTEGER NOT NULL, `detail` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampMs",
+            "columnName": "timestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "elapsedMs",
+            "columnName": "elapsedMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "roleLabel",
+            "columnName": "roleLabel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventType",
+            "columnName": "eventType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dedupHash",
+            "columnName": "dedupHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hopLimitRemaining",
+            "columnName": "hopLimitRemaining",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "peerRelayId",
+            "columnName": "peerRelayId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "batteryPct",
+            "columnName": "batteryPct",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "detail",
+            "columnName": "detail",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_metric_events_timestampMs",
+            "unique": false,
+            "columnNames": [
+              "timestampMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_metric_events_timestampMs` ON `${TABLE_NAME}` (`timestampMs`)"
+          },
+          {
+            "name": "index_metric_events_eventType",
+            "unique": false,
+            "columnNames": [
+              "eventType"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_metric_events_eventType` ON `${TABLE_NAME}` (`eventType`)"
+          }
+        ]
+      },
+      {
+        "tableName": "verified_alerts",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dedupHash` TEXT NOT NULL, `domainTag` INTEGER NOT NULL, `alertSeq` INTEGER NOT NULL, `severityCode` INTEGER NOT NULL, `title` TEXT NOT NULL, `body` TEXT NOT NULL, `districtCode` TEXT NOT NULL, `lang` TEXT NOT NULL, `createdAtSec` INTEGER NOT NULL, `expiresAtSec` INTEGER NOT NULL, `signerKeyIdHex` TEXT NOT NULL, `verifiedAtMs` INTEGER NOT NULL, PRIMARY KEY(`dedupHash`))",
+        "fields": [
+          {
+            "fieldPath": "dedupHash",
+            "columnName": "dedupHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "domainTag",
+            "columnName": "domainTag",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alertSeq",
+            "columnName": "alertSeq",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "severityCode",
+            "columnName": "severityCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "body",
+            "columnName": "body",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "districtCode",
+            "columnName": "districtCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lang",
+            "columnName": "lang",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtSec",
+            "columnName": "createdAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAtSec",
+            "columnName": "expiresAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signerKeyIdHex",
+            "columnName": "signerKeyIdHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verifiedAtMs",
+            "columnName": "verifiedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dedupHash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_verified_alerts_domainTag_createdAtSec",
+            "unique": false,
+            "columnNames": [
+              "domainTag",
+              "createdAtSec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_verified_alerts_domainTag_createdAtSec` ON `${TABLE_NAME}` (`domainTag`, `createdAtSec`)"
+          }
+        ]
+      },
+      {
+        "tableName": "own_sos_status",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`dedupHash` TEXT NOT NULL, `domainTag` INTEGER NOT NULL, `ackTokenHex` TEXT NOT NULL, `sosTypeCode` INTEGER NOT NULL, `injuryCode` INTEGER NOT NULL, `headcount` INTEGER NOT NULL, `textNote` TEXT NOT NULL, `locationSummary` TEXT NOT NULL, `statusStep` INTEGER NOT NULL, `createdAtSec` INTEGER NOT NULL, `expiresAtSec` INTEGER NOT NULL, `clockSuspect` INTEGER NOT NULL, `powElapsedMs` INTEGER NOT NULL, `ackNote` TEXT NOT NULL, PRIMARY KEY(`dedupHash`))",
+        "fields": [
+          {
+            "fieldPath": "dedupHash",
+            "columnName": "dedupHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "domainTag",
+            "columnName": "domainTag",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackTokenHex",
+            "columnName": "ackTokenHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sosTypeCode",
+            "columnName": "sosTypeCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "injuryCode",
+            "columnName": "injuryCode",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "headcount",
+            "columnName": "headcount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "textNote",
+            "columnName": "textNote",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "locationSummary",
+            "columnName": "locationSummary",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statusStep",
+            "columnName": "statusStep",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtSec",
+            "columnName": "createdAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "expiresAtSec",
+            "columnName": "expiresAtSec",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "clockSuspect",
+            "columnName": "clockSuspect",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "powElapsedMs",
+            "columnName": "powElapsedMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackNote",
+            "columnName": "ackNote",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "dedupHash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_own_sos_status_domainTag_createdAtSec",
+            "unique": false,
+            "columnNames": [
+              "domainTag",
+              "createdAtSec"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_own_sos_status_domainTag_createdAtSec` ON `${TABLE_NAME}` (`domainTag`, `createdAtSec`)"
+          },
+          {
+            "name": "index_own_sos_status_ackTokenHex",
+            "unique": false,
+            "columnNames": [
+              "ackTokenHex"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_own_sos_status_ackTokenHex` ON `${TABLE_NAME}` (`ackTokenHex`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '001e05f3cb1a1d6b5a4639ec2eb33e93')"
+    ]
+  }
+}

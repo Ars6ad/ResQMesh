@@ -49,6 +49,8 @@ class MainActivity : ComponentActivity() {
                 val state by viewModel.uiState.collectAsStateWithLifecycle()
                 MainScreen(
                     state = state,
+                    onSelectTab = viewModel::selectTab,
+                    onToggleDeveloperMode = viewModel::setDeveloperMode,
                     onCall112 = ::openEmergencyDialer,
                     onRequestPermissions = ::requestPermissionsFlow,
                     onOpenSettings = ::openAppSettings,
@@ -56,19 +58,25 @@ class MainActivity : ComponentActivity() {
                         refreshEnvironment()
                         MeshForegroundService.start(this)
                     },
-                    onPauseRelay = {
-                        MeshForegroundService.stop(this)
-                    },
+                    onPauseRelay = { MeshForegroundService.stop(this) },
+                    onTogglePracticeMode = viewModel::setPracticeMode,
+                    onSosTypeChanged = viewModel::onSosTypeChanged,
+                    onInjuryChanged = viewModel::onInjuryChanged,
+                    onHeadcountChanged = viewModel::onHeadcountChanged,
                     onDraftChanged = viewModel::onDraftChanged,
-                    onHopLimitChanged = viewModel::onHopLimitChanged,
-                    onQueueMessage = viewModel::queueOwnMessage,
+                    onHoldComplete = viewModel::beginCancelWindow,
+                    onCancelPendingSos = viewModel::cancelPendingSos,
                     onSetRole = viewModel::setRoleLabel,
                     onSetBlocked = viewModel::setPeerBlocked,
                     onClearBlocklist = viewModel::clearBlocklist,
                     onTogglePauseAutoRotate = viewModel::setPauseAutoRotateForDebug,
                     onRotateNow = viewModel::rotateRelayIdNow,
                     onInjectWrongClock = viewModel::injectWrongClockTest,
-                    onInjectControlFrame = viewModel::injectControlFrameTest,
+                    onSendDebugAlert = viewModel::sendDebugVerifiedAlert,
+                    onSendDebugAck = viewModel::sendDebugSignedAck,
+                    onInjectForgedAlert = viewModel::injectDebugForgedAlert,
+                    onInjectPracticeOnLive = viewModel::injectDebugPracticeOnLive,
+                    onInjectBadPow = viewModel::injectDebugBadPowSos,
                     onExportCsv = { shareMetrics("csv", "text/csv") },
                     onExportJson = { shareMetrics("json", "application/json") },
                     onClearStorage = viewModel::clearStorageForTest,
@@ -123,16 +131,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openAppSettings() {
-        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", packageName, null)
-        }
-        startActivity(intent)
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
 
     private fun openEmergencyDialer() {
-        val intent = Intent(Intent.ACTION_DIAL).apply {
-            data = Uri.parse("tel:112")
-        }
-        startActivity(intent)
+        startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
     }
 }

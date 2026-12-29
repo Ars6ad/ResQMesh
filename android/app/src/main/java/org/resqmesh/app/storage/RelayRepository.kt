@@ -2,12 +2,12 @@ package org.resqmesh.app.storage
 
 import kotlinx.coroutines.flow.Flow
 import org.resqmesh.app.mesh.MeshConstants
-import org.resqmesh.app.mesh.Phase2FrameCodec
-import org.resqmesh.app.mesh.Phase2TempSha256Hasher
 import org.resqmesh.app.mesh.RelayPolicy
 import org.resqmesh.app.mesh.StoragePartition
 import org.resqmesh.app.mesh.StoredFrameMeta
-import org.resqmesh.app.mesh.TestRelayFrame
+import org.resqmesh.app.protocol.DecodedAck
+import org.resqmesh.app.protocol.DecodedAlert
+import org.resqmesh.app.protocol.ResQMeshFrames
 
 data class StoreResult(
     val inserted: Boolean,
@@ -18,23 +18,26 @@ data class StoreResult(
 )
 
 /**
- * Coordinates atomic Room inserts, dedup_hash enforcement, wrong-clock flagging,
- * surge-safe FIFO eviction, and persistent measurement logging.
+ * Coordinates atomic Room storage for domain-isolated (LIVE vs PRACTICE) SOSFrames,
+ * ControlFrames, OwnSosStatus ladder, VerifiedAlert inbox, eviction, and metrics export.
  */
 class RelayRepository(
     private val frameDao: RelayFrameDao,
     private val metricDao: MetricEventDao,
+    private val alertDao: VerifiedAlertDao,
+    private val ownSosDao: OwnSosStatusDao,
     private val roleProvider: () -> String,
     private val batteryProvider: () -> Int,
 ) {
-    val frames: Flow<List<RelayFrameEntity>> = frameDao.observeAll()
-    val recentMetrics: Flow<List<MetricEventEntity>> = metricDao.observeRecent()
+    fun observeFrames(domainTag: Int): Flow<List<RelayFrameEntity>> = frameDao.observeByDomain(domainTag)
+    fun observeAlerts(domainTag: Int): Flow<List<VerifiedAlertEntity>> = alertDao.observeByDomain(domainTag)
+    fun observeOwnSos(domainTag: Int): Flow<List<OwnSosStatusEntity>> = ownSosDao.observeByDomain(domainTag)
 
     suspend fun exists(dedupHash: String): Boolean = frameDao.exists(dedupHash)
 
-    suspend fun missingHashes(candidateHashes: List<String>): List<String> {
+    suspend fun missingHashes(domainTag: Int, candidateHashes: List<String>): List<String> {
         if (candidateHashes.isEmpty()) return emptyList()
-        val existing = frameDao.findExistingHashes(candidateHashes).toHashSet()
+        val existing = frameDao.findExistingHashes(domainTag, candidateHashes).toHashSet()
         return candidateHashes.filter { it !in existing }
     }
 
@@ -42,87 +45,110 @@ class RelayRepository(
         return frameDao.getSummaryHashes(domainTag, MeshConstants.MAX_HASHES_PER_SYNC_FRAME)
     }
 
-    suspend fun getForwardable(hashes: List<String>): List<RelayFrameEntity> {
+    suspend fun getForwardable(domainTag: Int, hashes: List<String>): List<RelayFrameEntity> {
         if (hashes.isEmpty()) return emptyList()
-        return frameDao.getForwardableByHashes(hashes)
+        return frameDao.getForwardableByHashes(domainTag, hashes)
     }
 
-    suspend fun storeOwnFrame(
-        frame: TestRelayFrame,
+    suspend fun storeOwnSos(
+        domainTag: Int,
+        built: ResQMeshFrames.BuiltSos,
+        hopLimit: Int,
+        sosTypeCode: Int,
+        injuryCode: Int,
+        headcount: Int,
+        textNote: String,
+        locationSummary: String,
         nowMs: Long,
         elapsedMs: Long,
     ): StoreResult {
-        val raw = Phase2FrameCodec.encode(frame)
-        val hash = Phase2FrameCodec.dedupHashHex(frame)
-        val clockSuspect = RelayPolicy.isClockSuspect(frame.createdAtSec, frame.expiresAtSec, nowMs)
-        val entity = RelayFrameEntity(
-            dedupHash = hash,
-            domainTag = frame.domainTag,
-            frameType = frame.frameType,
+        val clockSuspect = RelayPolicy.isClockSuspect(built.createdAtSec, built.expiresAtSec, nowMs)
+        val frameEntity = RelayFrameEntity(
+            dedupHash = built.dedupHashHex,
+            domainTag = domainTag,
+            frameType = ResQMeshFrames.FRAME_SOS,
             partition = StoragePartition.OWN.name,
-            hopLimit = frame.hopLimit,
-            initialHopLimit = frame.hopLimit,
-            msgIdHex = Phase2TempSha256Hasher.toHex(frame.msgId),
-            textPreview = frame.text,
-            createdAtSec = frame.createdAtSec,
-            expiresAtSec = frame.expiresAtSec,
+            hopLimit = hopLimit,
+            initialHopLimit = hopLimit,
+            msgIdHex = built.msgIdHex,
+            textPreview = "Encrypted SOS (sealed to district key)",
+            createdAtSec = built.createdAtSec,
+            expiresAtSec = built.expiresAtSec,
             localReceivedAtMs = nowMs,
             localElapsedMs = elapsedMs,
-            rawBytes = raw,
-            byteSize = raw.size,
+            rawBytes = built.frameBytes,
+            byteSize = built.frameBytes.size,
             timesForwarded = 0,
             clockSuspect = clockSuspect,
             handedToPeer = false,
             originatedHere = true,
             fromRelayId = "self",
         )
-        val rowId = frameDao.insertIgnore(entity)
+        val rowId = frameDao.insertIgnore(frameEntity)
         val inserted = rowId != -1L
         if (inserted) {
+            ownSosDao.upsert(
+                OwnSosStatusEntity(
+                    dedupHash = built.dedupHashHex,
+                    domainTag = domainTag,
+                    ackTokenHex = built.ackTokenHex,
+                    sosTypeCode = sosTypeCode,
+                    injuryCode = injuryCode,
+                    headcount = headcount,
+                    textNote = textNote,
+                    locationSummary = locationSummary,
+                    statusStep = 1, // Saved
+                    createdAtSec = built.createdAtSec,
+                    expiresAtSec = built.expiresAtSec,
+                    clockSuspect = clockSuspect,
+                    powElapsedMs = built.powElapsedMs,
+                    ackNote = "",
+                ),
+            )
             recordMetric(
-                eventType = "CREATED",
-                dedupHash = hash,
-                hopLimitRemaining = frame.hopLimit,
+                eventType = "CREATED_SOS",
+                dedupHash = built.dedupHashHex,
+                hopLimitRemaining = hopLimit,
                 peerRelayId = "self",
-                detail = if (clockSuspect) "clock_suspect=true;type=${frame.frameType}" else "type=${frame.frameType}",
+                detail = "domain=$domainTag;pow_ms=${built.powElapsedMs};bytes=${built.frameBytes.size};clock_suspect=$clockSuspect",
                 nowMs = nowMs,
                 elapsedMs = elapsedMs,
             )
         }
-        return StoreResult(
-            inserted = inserted,
-            duplicate = !inserted,
-            dedupHash = hash,
-            clockSuspect = clockSuspect,
-            evictedCount = 0,
-        )
+        return StoreResult(inserted, !inserted, built.dedupHashHex, clockSuspect, 0)
     }
 
-    suspend fun storeIncomingFrame(
-        frame: TestRelayFrame,
-        rawBytes: ByteArray,
+    suspend fun storeIncomingRelayFrame(
+        domainTag: Int,
+        frameType: Int,
+        dedupHashHex: String,
+        msgIdHex: String,
+        incomingHop: Int,
         newHopLimit: Int,
+        createdAtSec: Long,
+        expiresAtSec: Long,
+        rawBytes: ByteArray,
+        textPreview: String,
         fromRelayId: String,
         nowMs: Long,
         elapsedMs: Long,
     ): StoreResult {
-        val hash = Phase2FrameCodec.dedupHashHex(frame)
-        // Store updated hop_limit bytes so forwarding sends the decremented value.
-        val storedBytes = Phase2FrameCodec.withHopLimit(rawBytes, newHopLimit)
-        val clockSuspect = RelayPolicy.isClockSuspect(frame.createdAtSec, frame.expiresAtSec, nowMs)
-        val partition = if (frame.isControlFrame) StoragePartition.CONTROL else StoragePartition.RELAY
+        val storedBytes = ResQMeshFrames.withHopLimit(rawBytes, newHopLimit)
+        val clockSuspect = RelayPolicy.isClockSuspect(createdAtSec, expiresAtSec, nowMs)
+        val isControl = frameType != ResQMeshFrames.FRAME_SOS
+        val partition = if (isControl) StoragePartition.CONTROL else StoragePartition.RELAY
 
         val entity = RelayFrameEntity(
-            dedupHash = hash,
-            domainTag = frame.domainTag,
-            frameType = frame.frameType,
+            dedupHash = dedupHashHex,
+            domainTag = domainTag,
+            frameType = frameType,
             partition = partition.name,
             hopLimit = newHopLimit,
-            initialHopLimit = frame.hopLimit,
-            msgIdHex = Phase2TempSha256Hasher.toHex(frame.msgId),
-            textPreview = frame.text,
-            createdAtSec = frame.createdAtSec,
-            expiresAtSec = frame.expiresAtSec,
+            initialHopLimit = incomingHop,
+            msgIdHex = msgIdHex,
+            textPreview = textPreview,
+            createdAtSec = createdAtSec,
+            expiresAtSec = expiresAtSec,
             localReceivedAtMs = nowMs,
             localElapsedMs = elapsedMs,
             rawBytes = storedBytes,
@@ -137,29 +163,57 @@ class RelayRepository(
         if (rowId == -1L) {
             recordMetric(
                 eventType = "DROPPED_DUP",
-                dedupHash = hash,
+                dedupHash = dedupHashHex,
                 hopLimitRemaining = newHopLimit,
                 peerRelayId = fromRelayId,
                 detail = "dedup_hash match",
                 nowMs = nowMs,
                 elapsedMs = elapsedMs,
             )
-            return StoreResult(false, duplicate = true, dedupHash = hash, clockSuspect = clockSuspect, evictedCount = 0)
+            return StoreResult(false, true, dedupHashHex, clockSuspect, 0)
         }
-
         recordMetric(
             eventType = "RECEIVED",
-            dedupHash = hash,
+            dedupHash = dedupHashHex,
             hopLimitRemaining = newHopLimit,
             peerRelayId = fromRelayId,
-            detail = "incomingHop=${frame.hopLimit};clock_suspect=$clockSuspect;ctrl=${frame.isControlFrame}",
+            detail = "domain=$domainTag;type=$frameType;incomingHop=$incomingHop;clock_suspect=$clockSuspect",
             nowMs = nowMs,
             elapsedMs = elapsedMs,
         )
-
-        val evicted = enforcePartitionBounds(partition, nowMs, elapsedMs)
-        return StoreResult(true, duplicate = false, dedupHash = hash, clockSuspect = clockSuspect, evictedCount = evicted)
+        val evicted = enforcePartitionBounds(domainTag, partition, nowMs, elapsedMs)
+        return StoreResult(true, false, dedupHashHex, clockSuspect, evicted)
     }
+
+    suspend fun saveVerifiedAlert(domainTag: Int, dedupHashHex: String, alert: DecodedAlert, nowMs: Long) {
+        alertDao.insertIgnore(
+            VerifiedAlertEntity(
+                dedupHash = dedupHashHex,
+                domainTag = domainTag,
+                alertSeq = alert.alertSeq,
+                severityCode = alert.severity.code,
+                title = alert.title,
+                body = alert.body,
+                districtCode = alert.districtCode,
+                lang = alert.lang,
+                createdAtSec = alert.createdAtSec,
+                expiresAtSec = alert.expiresAtSec,
+                signerKeyIdHex = alert.signerKeyIdHex,
+                verifiedAtMs = nowMs,
+            ),
+        )
+    }
+
+    suspend fun applySignedAck(domainTag: Int, ack: DecodedAck): Int {
+        return ownSosDao.applySignedAck(
+            domainTag = domainTag,
+            ackTokenHex = ack.ackTokenHex,
+            newStep = ack.status.code,
+            note = ack.note ?: ack.status.label,
+        )
+    }
+
+    suspend fun latestAckToken(domainTag: Int): String? = ownSosDao.latestAckToken(domainTag)
 
     suspend fun markReceiptReceived(
         dedupHash: String,
@@ -168,10 +222,10 @@ class RelayRepository(
         elapsedMs: Long,
     ) {
         frameDao.markReceiptReceived(dedupHash)
+        ownSosDao.markHandedToPeer(dedupHash)
         recordMetric(
             eventType = "RECEIPT_OK",
             dedupHash = dedupHash,
-            hopLimitRemaining = null,
             peerRelayId = peerRelayId,
             detail = "peer committed to Room",
             nowMs = nowMs,
@@ -204,12 +258,13 @@ class RelayRepository(
     }
 
     private suspend fun enforcePartitionBounds(
+        domainTag: Int,
         partition: StoragePartition,
         nowMs: Long,
         elapsedMs: Long,
     ): Int {
         if (partition == StoragePartition.OWN) return 0
-        val entries = frameDao.getByPartition(partition.name)
+        val entries = frameDao.getByPartition(domainTag, partition.name)
         val meta = entries.map {
             StoredFrameMeta(
                 dedupHash = it.dedupHash,
@@ -231,17 +286,9 @@ class RelayRepository(
         }
         val victims = RelayPolicy.selectEvictionCandidates(meta, maxCount, maxBytes, nowMs)
         if (victims.isEmpty()) return 0
-
         frameDao.deleteByHashes(victims)
         for (v in victims) {
-            recordMetric(
-                eventType = "EVICTED",
-                dedupHash = v,
-                peerRelayId = "",
-                detail = "partition=${partition.name}",
-                nowMs = nowMs,
-                elapsedMs = elapsedMs,
-            )
+            recordMetric("EVICTED", dedupHash = v, detail = "partition=${partition.name}", nowMs = nowMs, elapsedMs = elapsedMs)
         }
         return victims.size
     }
@@ -264,10 +311,7 @@ class RelayRepository(
         val sb = StringBuilder()
         sb.append("[\n")
         rows.forEachIndexed { idx, r ->
-            val safeDetail = r.detail
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", " ")
+            val safeDetail = r.detail.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
             val hopJson = r.hopLimitRemaining?.toString() ?: "null"
             sb.append(
                 """  {"id":${r.id},"timestamp_ms":${r.timestampMs},"elapsed_ms":${r.elapsedMs},"role":"${r.roleLabel}","event_type":"${r.eventType}","dedup_hash":"${r.dedupHash}","hop_remaining":$hopJson,"peer_relay_id":"${r.peerRelayId}","battery_pct":${r.batteryPct},"detail":"$safeDetail"}""",
@@ -281,6 +325,8 @@ class RelayRepository(
 
     suspend fun clearAllForTest() {
         frameDao.clearAll()
+        alertDao.clearAll()
+        ownSosDao.clearAll()
         metricDao.clearAll()
     }
 }

@@ -44,4 +44,7 @@ These items are **explicitly out of the 24-hour MVP** and listed here so nobody 
 ## 3. Verification Status & Source Caveats
 
 - **Phase 2 field verification incomplete:** Two-phone Phase 2 tests looked OK on real phones (**user-observed, not measured**). **NOT done:** the 3-hop relay test on 4 phones (**T2**) and delivery-rate / delay / battery-use measurements (**T6**). Do not claim 3-hop reliability or battery/delay figures until T2 and T6 are executed and exported.
+- **Phase 3 two-phone verification incomplete:**
+  - **Passed (user-reported on 2 real phones):** Encrypted SOS relay A → B (`PoW 74–87 ms`, `HW Keystore: true`).
+  - **NOT yet confirmed / not tested:** Valid Alert / Valid ACK; Forged Alert, Practice→Live, and Bad PoW rejections; Practice Mode isolation; Cancel during countdown. Do not claim these are verified on real phones until confirmed.
 - **Reference slides not attached:** The developer referenced "the attached slides" (slides 10–11) for the 24-hour MVP scope, but no slide files were present in `c:\PROJECTS\ResQmesh` or attached in chat. Phase 0 aligns the 24-hour MVP to the exact criteria stated in the user's message (phone-to-phone link first, 3 hops on 4 phones, measure delivery rate/delay/battery use, browser decryption with test data only, daemon/MFA/audit chain/team assignment moved to roadmap). Update `docs/MVP_AND_ROADMAP.md` if slides contain additional requirements.

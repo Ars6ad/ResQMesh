@@ -2,6 +2,7 @@ package org.resqmesh.app.service
 
 import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,14 +11,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.resqmesh.app.crypto.AndroidKeystoreKeyVault
+import org.resqmesh.app.crypto.CryptoProvider
+import org.resqmesh.app.crypto.CryptoUtil
 import org.resqmesh.app.mesh.BatteryPolicy
-import org.resqmesh.app.mesh.DecodedMeshPacket
 import org.resqmesh.app.mesh.DutyTier
 import org.resqmesh.app.mesh.MeshConstants
-import org.resqmesh.app.mesh.Phase2FrameCodec
 import org.resqmesh.app.mesh.RateLimiter
 import org.resqmesh.app.mesh.RelayIdRotator
 import org.resqmesh.app.mesh.RelayPolicy
+import org.resqmesh.app.protocol.DomainKeyRing
+import org.resqmesh.app.protocol.InjuryLevel
+import org.resqmesh.app.protocol.ResQMeshFrames
+import org.resqmesh.app.protocol.SosLocation
+import org.resqmesh.app.protocol.SosType
 import org.resqmesh.app.storage.RelayRepository
 import org.resqmesh.app.transport.IncomingPayload
 import org.resqmesh.app.transport.MeshTransport
@@ -30,20 +38,35 @@ data class EngineStats(
     val batteryPct: Int = 100,
     val isCharging: Boolean = false,
     val running: Boolean = false,
+    val isPracticeMode: Boolean = false,
     val pauseAutoRotateForDebug: Boolean = false,
+    val keystoreHardwareBacked: Boolean = false,
+    val lastPowMs: Long? = null,
     val droppedMalformed: Int = 0,
+    val droppedBadDomain: Int = 0,
+    val droppedBadPow: Int = 0,
+    val droppedBadSig: Int = 0,
     val droppedHopZero: Int = 0,
     val droppedRateLimited: Int = 0,
     val droppedDuplicates: Int = 0,
-)
+) {
+    val activeDomainTag: Int
+        get() = if (isPracticeMode) ResQMeshFrames.DOMAIN_PRACTICE else ResQMeshFrames.DOMAIN_LIVE
+}
 
 /**
- * Coordinates ID-summary exchange, multi-hop relay storage/forwarding, receipts,
- * rotating relay_ids, battery sampling, and 4-layer rate limiting.
+ * Phase 3 sync engine:
+ * - Hard LIVE vs PRACTICE isolation (separate domain_tag, SERVICE_ID, key ring, device keypair, DB filter).
+ * - SOSFrame validation: fixed header -> domain -> hop -> PoW over sealed packet (zero CBOR parse) -> dedup -> store.
+ * - ControlFrame validation: fixed header -> domain -> key_id lookup -> Ed25519 verify BEFORE CBOR parse -> seq -> store.
  */
 class MeshSyncEngine(
     private val transport: MeshTransport,
     private val repository: RelayRepository,
+    private val crypto: CryptoProvider,
+    private val keyVault: AndroidKeystoreKeyVault,
+    private val liveKeyRing: DomainKeyRing,
+    private val practiceKeyRing: DomainKeyRing,
     private val rateLimiter: RateLimiter,
     private val rotator: RelayIdRotator,
     private val scope: CoroutineScope,
@@ -59,13 +82,29 @@ class MeshSyncEngine(
     @Volatile
     private var isRunning: Boolean = false
 
+    fun keyRingFor(isPractice: Boolean): DomainKeyRing =
+        if (isPractice) practiceKeyRing else liveKeyRing
+
+    fun activeServiceId(isPractice: Boolean = _stats.value.isPracticeMode): String =
+        if (isPractice) MeshTransport.SERVICE_ID_PRACTICE else MeshTransport.SERVICE_ID_LIVE
+
+    fun setPracticeMode(enabled: Boolean) {
+        if (_stats.value.isPracticeMode == enabled) return
+        val wasRunning = isRunning
+        if (wasRunning) stop()
+        _stats.update { it.copy(isPracticeMode = enabled) }
+        if (wasRunning) start()
+    }
+
     fun start() {
         if (isRunning) return
         isRunning = true
 
+        val isPractice = _stats.value.isPracticeMode
         val initialRelayId = RelayIdGenerator.nextRelayId()
         rotator.scheduleNext()
         val (batteryPct, charging) = readBattery()
+        val hwBacked = keyVault.isHardwareBacked()
         _stats.update {
             it.copy(
                 activeRelayId = initialRelayId,
@@ -74,14 +113,15 @@ class MeshSyncEngine(
                 batteryPct = batteryPct,
                 isCharging = charging,
                 running = true,
+                keystoreHardwareBacked = hwBacked,
             )
         }
-        transport.start(MeshTransport.SERVICE_ID_LIVE, initialRelayId)
+        transport.start(activeServiceId(isPractice), initialRelayId)
 
         scope.launch {
             repository.recordMetric(
                 eventType = "BATTERY_SAMPLE",
-                detail = "engine_start;charging=$charging;tier=${BatteryPolicy.tierFor(batteryPct, charging).name}",
+                detail = "engine_start;practice=$isPractice;hw_keystore=$hwBacked;charging=$charging",
                 elapsedMs = SystemClock.elapsedRealtime(),
             )
         }
@@ -121,18 +161,14 @@ class MeshSyncEngine(
                     )
                 }
 
-                // Rotate relay_id on schedule (defer while transferring; allow debug pause for room topology tests).
                 if (!_stats.value.pauseAutoRotateForDebug &&
                     rotator.shouldRotate(nowMs, transferActive = transport.isTransferActive)
                 ) {
                     performRelayIdRotation(nowMs)
                 }
 
-                // Re-offer summaries to connected peers periodically so late-arriving frames spread.
-                if (knownPeers.isNotEmpty()) {
-                    for (endpointId in knownPeers.keys) {
-                        sendSyncSummary(endpointId)
-                    }
+                for (endpointId in knownPeers.keys) {
+                    sendSyncSummary(endpointId)
                 }
             }
         }
@@ -167,40 +203,87 @@ class MeshSyncEngine(
         scope.launch { performRelayIdRotation(System.currentTimeMillis()) }
     }
 
-    suspend fun createAndQueueOwnMessage(
+    /**
+     * Seals, signs (Android Keystore-wrapped device Ed25519 key), computes PoW off the main thread,
+     * saves locally (status 1: Saved), and advertises to connected peers.
+     */
+    suspend fun createAndQueueSos(
+        sosType: SosType,
+        injury: InjuryLevel,
+        headcount: Int,
         text: String,
+        location: SosLocation?,
         hopLimit: Int = MeshConstants.MVP_DEFAULT_HOP_LIMIT,
-        isControl: Boolean = false,
         customCreatedAtSec: Long? = null,
-    ): String {
+    ): ResQMeshFrames.BuiltSos = withContext(Dispatchers.Default) {
+        val isPractice = _stats.value.isPracticeMode
+        val domainTag = _stats.value.activeDomainTag
+        val ring = keyRingFor(isPractice)
         val nowSec = customCreatedAtSec ?: (System.currentTimeMillis() / 1000L)
-        val frame = Phase2FrameCodec.newTestFrame(
-            text = text,
-            hopLimit = hopLimit,
-            isControl = isControl,
-            domainTag = MeshConstants.DOMAIN_LIVE,
-            nowSec = nowSec,
-            roundTimestamp = customCreatedAtSec == null,
-        )
-        val res = repository.storeOwnFrame(frame, System.currentTimeMillis(), SystemClock.elapsedRealtime())
-        if (isRunning && knownPeers.isNotEmpty()) {
-            for (endpointId in knownPeers.keys) {
-                sendSyncSummary(endpointId)
-            }
+        val (encPub, staleKeyset) = ring.activeDistrictEncryptionKey(nowSec)
+        val (devPub, devPriv) = keyVault.loadOrCreateDeviceKeyPair(isPractice)
+
+        val built = try {
+            ResQMeshFrames.buildSosFrame(
+                crypto = crypto,
+                domainTag = domainTag,
+                hopLimit = hopLimit,
+                districtX25519Pub = encPub,
+                devicePub32 = devPub,
+                devicePriv64 = devPriv,
+                sosType = sosType,
+                injury = injury,
+                headcount = headcount,
+                text = text,
+                location = location,
+                nowEpochSec = nowSec,
+                clockUncertain = customCreatedAtSec != null,
+                staleKeyset = staleKeyset,
+                roundTimestamp = customCreatedAtSec == null,
+            )
+        } finally {
+            devPriv.fill(0)
         }
-        return res.dedupHash
+
+        _stats.update { it.copy(lastPowMs = built.powElapsedMs) }
+        repository.storeOwnSos(
+            domainTag = domainTag,
+            built = built,
+            hopLimit = hopLimit,
+            sosTypeCode = sosType.code,
+            injuryCode = injury.code,
+            headcount = headcount,
+            textNote = text.trim().take(500),
+            locationSummary = location?.summary() ?: "No GPS fix",
+            nowMs = System.currentTimeMillis(),
+            elapsedMs = SystemClock.elapsedRealtime(),
+        )
+        if (isRunning && knownPeers.isNotEmpty()) {
+            for (endpointId in knownPeers.keys) sendSyncSummary(endpointId)
+        }
+        built
+    }
+
+    /**
+     * Feeds an encoded raw frame through the EXACT same untrusted ingress validation pipeline
+     * used for frames arriving from Nearby Connections (used by debug attack self-tests!).
+     */
+    suspend fun injectRawForVerification(bytes: ByteArray, fromLabel: String = "debug-inject") {
+        handleIncoming(
+            IncomingPayload(
+                fromEndpointId = "",
+                fromRelayId = fromLabel,
+                bytes = bytes,
+                receivedAtMs = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private suspend fun performRelayIdRotation(nowMs: Long) {
         val newId = RelayIdGenerator.nextRelayId()
         rotator.scheduleNext(nowMs)
-        transport.start(MeshTransport.SERVICE_ID_LIVE, newId)
-        _stats.update {
-            it.copy(
-                activeRelayId = newId,
-                nextRotateAtMs = rotator.nextRotateAtMs,
-            )
-        }
+        transport.start(activeServiceId(), newId)
+        _stats.update { it.copy(activeRelayId = newId, nextRotateAtMs = rotator.nextRotateAtMs) }
         repository.recordMetric(
             eventType = "RELAY_ID_ROTATED",
             peerRelayId = newId,
@@ -211,134 +294,267 @@ class MeshSyncEngine(
     }
 
     private suspend fun sendSyncSummary(endpointId: String) {
-        val hashes = repository.getSummaryHashes(MeshConstants.DOMAIN_LIVE)
+        if (endpointId.isEmpty()) return
+        val domain = _stats.value.activeDomainTag
+        val hashes = repository.getSummaryHashes(domain)
         if (hashes.isEmpty()) return
-        val bytes = Phase2FrameCodec.encodeSyncSummary(hashes, MeshConstants.DOMAIN_LIVE)
-        transport.send(endpointId, bytes)
+        transport.send(endpointId, ResQMeshFrames.encodeSyncSummary(hashes, domain))
     }
 
     private suspend fun handleIncoming(payload: IncomingPayload) {
+        val bytes = payload.bytes
         val nowMs = payload.receivedAtMs
         val elapsedMs = SystemClock.elapsedRealtime()
-        val decoded = Phase2FrameCodec.decode(payload.bytes, MeshConstants.DOMAIN_LIVE)
-        if (decoded == null) {
-            _stats.update { it.copy(droppedMalformed = it.droppedMalformed + 1) }
-            repository.recordMetric(
-                eventType = "DROPPED_MALFORMED",
-                peerRelayId = payload.fromRelayId,
-                detail = "len=${payload.bytes.size}",
-                nowMs = nowMs,
-                elapsedMs = elapsedMs,
-            )
+        val expectedDomain = _stats.value.activeDomainTag
+
+        if (bytes.size < 3 || bytes.size > ResQMeshFrames.MAX_FRAME_BYTES) {
+            recordDrop("DROPPED_MALFORMED", payload.fromRelayId, "size=${bytes.size}", nowMs, elapsedMs) {
+                it.copy(droppedMalformed = it.droppedMalformed + 1)
+            }
+            return
+        }
+        val version = bytes[0].toInt() and 0xFF
+        val domain = bytes[1].toInt() and 0xFF
+        val type = bytes[2].toInt() and 0xFF
+        if (version != ResQMeshFrames.PROTOCOL_VERSION) {
+            recordDrop("DROPPED_MALFORMED", payload.fromRelayId, "unknown_ver=$version", nowMs, elapsedMs) {
+                it.copy(droppedMalformed = it.droppedMalformed + 1)
+            }
+            return
+        }
+        if (domain != expectedDomain) {
+            recordDrop("DROPPED_BAD_DOMAIN", payload.fromRelayId, "got=$domain;exp=$expectedDomain", nowMs, elapsedMs) {
+                it.copy(droppedBadDomain = it.droppedBadDomain + 1)
+            }
             return
         }
 
-        when (decoded) {
-            is DecodedMeshPacket.SyncSummary -> {
-                val missing = repository.missingHashes(decoded.hashes)
+        when (type) {
+            ResQMeshFrames.FRAME_SYNC_SUMMARY -> {
+                val hashes = ResQMeshFrames.decodeHashList(bytes) ?: return
+                val missing = repository.missingHashes(expectedDomain, hashes)
                     .take(MeshConstants.ENCOUNTER_MAX_FRAMES)
-                if (missing.isNotEmpty()) {
-                    val req = Phase2FrameCodec.encodeSyncRequest(missing, MeshConstants.DOMAIN_LIVE)
-                    transport.send(payload.fromEndpointId, req)
+                if (missing.isNotEmpty() && payload.fromEndpointId.isNotEmpty()) {
+                    transport.send(payload.fromEndpointId, ResQMeshFrames.encodeSyncRequest(missing, expectedDomain))
                 }
             }
 
-            is DecodedMeshPacket.SyncRequest -> {
-                val frames = repository.getForwardable(decoded.hashes)
+            ResQMeshFrames.FRAME_SYNC_REQUEST -> {
+                val hashes = ResQMeshFrames.decodeHashList(bytes) ?: return
+                val frames = repository.getForwardable(expectedDomain, hashes)
                 for (entity in frames) {
-                    val res = transport.send(payload.fromEndpointId, entity.rawBytes)
-                    if (res.sent) {
-                        repository.recordMetric(
-                            eventType = "SENT_TO_PEER",
-                            dedupHash = entity.dedupHash,
-                            hopLimitRemaining = entity.hopLimit,
-                            peerRelayId = payload.fromRelayId,
-                            detail = "bytes=${entity.byteSize}",
-                            elapsedMs = SystemClock.elapsedRealtime(),
-                        )
+                    if (payload.fromEndpointId.isNotEmpty()) {
+                        val res = transport.send(payload.fromEndpointId, entity.rawBytes)
+                        if (res.sent) {
+                            repository.recordMetric(
+                                eventType = "SENT_TO_PEER",
+                                dedupHash = entity.dedupHash,
+                                hopLimitRemaining = entity.hopLimit,
+                                peerRelayId = payload.fromRelayId,
+                                detail = "bytes=${entity.byteSize}",
+                                elapsedMs = SystemClock.elapsedRealtime(),
+                            )
+                        }
                     }
                 }
             }
 
-            is DecodedMeshPacket.Receipt -> {
-                repository.markReceiptReceived(decoded.dedupHashHex, payload.fromRelayId, nowMs, elapsedMs)
+            ResQMeshFrames.FRAME_RECEIPT -> {
+                if (bytes.size != 35) return
+                val hashHex = CryptoUtil.toHex(bytes.copyOfRange(3, 35))
+                repository.markReceiptReceived(hashHex, payload.fromRelayId, nowMs, elapsedMs)
             }
 
-            is DecodedMeshPacket.RelayFrame -> {
-                val frame = decoded.frame
-                val nextHop = RelayPolicy.clampAndDecrementHop(frame.hopLimit)
-                if (nextHop == null) {
-                    _stats.update { it.copy(droppedHopZero = it.droppedHopZero + 1) }
-                    repository.recordMetric(
-                        eventType = "DROPPED_HOP0",
-                        peerRelayId = payload.fromRelayId,
-                        detail = "incomingHop=${frame.hopLimit}",
-                        nowMs = nowMs,
-                        elapsedMs = elapsedMs,
-                    )
-                    return
-                }
+            ResQMeshFrames.FRAME_SOS -> handleIncomingSos(payload, expectedDomain, nowMs, elapsedMs)
 
-                // O(1) dedup check before consuming rate-limit token budget.
-                val hash = Phase2FrameCodec.dedupHashHex(frame)
-                if (repository.exists(hash)) {
-                    _stats.update { it.copy(droppedDuplicates = it.droppedDuplicates + 1) }
-                    repository.recordMetric(
-                        eventType = "DROPPED_DUP",
-                        dedupHash = hash,
-                        hopLimitRemaining = nextHop,
-                        peerRelayId = payload.fromRelayId,
-                        detail = "pre-rate-limit dedup",
-                        nowMs = nowMs,
-                        elapsedMs = elapsedMs,
-                    )
-                    // Still ACK receipt so sender knows we already hold it.
-                    transport.send(
-                        payload.fromEndpointId,
-                        Phase2FrameCodec.encodeReceipt(hash, MeshConstants.DOMAIN_LIVE),
-                    )
-                    return
-                }
+            ResQMeshFrames.FRAME_ALERT, ResQMeshFrames.FRAME_ACK, ResQMeshFrames.FRAME_KEYSET ->
+                handleIncomingControl(payload, expectedDomain, type, nowMs, elapsedMs)
 
-                // 4-layer rate limiting (control lane bypasses SOS byte bucket).
-                if (!rateLimiter.tryAcceptFrame(payload.fromRelayId, payload.bytes.size, frame.isControlFrame)) {
-                    _stats.update { it.copy(droppedRateLimited = it.droppedRateLimited + 1) }
-                    repository.recordMetric(
-                        eventType = "DROPPED_RATE",
-                        dedupHash = hash,
-                        peerRelayId = payload.fromRelayId,
-                        detail = "bytes=${payload.bytes.size};ctrl=${frame.isControlFrame}",
-                        nowMs = nowMs,
-                        elapsedMs = elapsedMs,
-                    )
-                    return
-                }
-
-                val res = repository.storeIncomingFrame(
-                    frame = frame,
-                    rawBytes = decoded.rawBytes,
-                    newHopLimit = nextHop,
-                    fromRelayId = payload.fromRelayId,
-                    nowMs = nowMs,
-                    elapsedMs = elapsedMs,
-                )
-
-                // Send transport RECEIPT only after Room commit.
-                if (res.inserted || res.duplicate) {
-                    transport.send(
-                        payload.fromEndpointId,
-                        Phase2FrameCodec.encodeReceipt(res.dedupHash, MeshConstants.DOMAIN_LIVE),
-                    )
-                }
-
-                // Opportunistically advertise newly stored forwardable packet to other connected peers.
-                if (res.inserted && nextHop > 0) {
-                    val others = knownPeers.keys.filter { it != payload.fromEndpointId }
-                    for (other in others) {
-                        sendSyncSummary(other)
-                    }
+            else -> {
+                recordDrop("DROPPED_MALFORMED", payload.fromRelayId, "unknown_type=$type", nowMs, elapsedMs) {
+                    it.copy(droppedMalformed = it.droppedMalformed + 1)
                 }
             }
         }
+    }
+
+    private suspend fun handleIncomingSos(
+        payload: IncomingPayload,
+        expectedDomain: Int,
+        nowMs: Long,
+        elapsedMs: Long,
+    ) {
+        val raw = payload.bytes
+        if (raw.size < ResQMeshFrames.SOS_OVERHEAD + ResQMeshFrames.SEALED_BOX_OVERHEAD) {
+            recordDrop("DROPPED_MALFORMED", payload.fromRelayId, "sos_short", nowMs, elapsedMs) {
+                it.copy(droppedMalformed = it.droppedMalformed + 1)
+            }
+            return
+        }
+        val incomingHop = raw[3].toInt() and 0xFF
+        val nextHop = RelayPolicy.clampAndDecrementHop(incomingHop)
+        if (nextHop == null) {
+            recordDrop("DROPPED_HOP0", payload.fromRelayId, "hop=$incomingHop", nowMs, elapsedMs) {
+                it.copy(droppedHopZero = it.droppedHopZero + 1)
+            }
+            return
+        }
+
+        // Fixed-header + PoW verification over sealed packet (ZERO CBOR parse!)
+        val parsed = ResQMeshFrames.parseAndVerifySosHeader(crypto, raw, expectedDomain).getOrElse { err ->
+            recordDrop("DROPPED_BAD_POW", payload.fromRelayId, err.message ?: "pow_fail", nowMs, elapsedMs) {
+                it.copy(droppedBadPow = it.droppedBadPow + 1)
+            }
+            return
+        }
+
+        // Dedup by unchanging-fields hash (excludes hop_limit & pow_nonce).
+        if (repository.exists(parsed.dedupHashHex)) {
+            recordDrop("DROPPED_DUP", payload.fromRelayId, "sos_dup", nowMs, elapsedMs) {
+                it.copy(droppedDuplicates = it.droppedDuplicates + 1)
+            }
+            if (payload.fromEndpointId.isNotEmpty()) {
+                transport.send(payload.fromEndpointId, ResQMeshFrames.encodeReceipt(parsed.dedupHashHex, expectedDomain))
+            }
+            return
+        }
+
+        // Rate limit AFTER cheap PoW/dedup checks.
+        if (!rateLimiter.tryAcceptFrame(payload.fromRelayId, raw.size, isControlFrame = false)) {
+            recordDrop("DROPPED_RATE", payload.fromRelayId, "bytes=${raw.size}", nowMs, elapsedMs) {
+                it.copy(droppedRateLimited = it.droppedRateLimited + 1)
+            }
+            return
+        }
+
+        val res = repository.storeIncomingRelayFrame(
+            domainTag = expectedDomain,
+            frameType = ResQMeshFrames.FRAME_SOS,
+            dedupHashHex = parsed.dedupHashHex,
+            msgIdHex = CryptoUtil.toHex(parsed.msgId),
+            incomingHop = incomingHop,
+            newHopLimit = nextHop,
+            createdAtSec = parsed.createdAtSec,
+            expiresAtSec = parsed.expiresAtSec,
+            rawBytes = raw,
+            textPreview = "Encrypted SOS (unreadable by relays)",
+            fromRelayId = payload.fromRelayId,
+            nowMs = nowMs,
+            elapsedMs = elapsedMs,
+        )
+        if ((res.inserted || res.duplicate) && payload.fromEndpointId.isNotEmpty()) {
+            transport.send(payload.fromEndpointId, ResQMeshFrames.encodeReceipt(res.dedupHash, expectedDomain))
+        }
+        if (res.inserted && nextHop > 0) {
+            knownPeers.keys.filter { it != payload.fromEndpointId }.forEach { sendSyncSummary(it) }
+        }
+    }
+
+    private suspend fun handleIncomingControl(
+        payload: IncomingPayload,
+        expectedDomain: Int,
+        frameType: Int,
+        nowMs: Long,
+        elapsedMs: Long,
+    ) {
+        val raw = payload.bytes
+        if (raw.size < ResQMeshFrames.CTRL_OVERHEAD + 1) {
+            recordDrop("DROPPED_MALFORMED", payload.fromRelayId, "ctrl_short", nowMs, elapsedMs) {
+                it.copy(droppedMalformed = it.droppedMalformed + 1)
+            }
+            return
+        }
+        val incomingHop = raw[3].toInt() and 0xFF
+        val nextHop = RelayPolicy.clampAndDecrementHop(incomingHop)
+        if (nextHop == null) {
+            recordDrop("DROPPED_HOP0", payload.fromRelayId, "ctrl_hop=$incomingHop", nowMs, elapsedMs) {
+                it.copy(droppedHopZero = it.droppedHopZero + 1)
+            }
+            return
+        }
+
+        val ring = keyRingFor(expectedDomain == ResQMeshFrames.DOMAIN_PRACTICE)
+        val trustedKeys = if (frameType == ResQMeshFrames.FRAME_KEYSET) {
+            ring.rootKeysMap
+        } else {
+            ring.trustedDistrictSigningKeys()
+        }
+
+        // Verify key_id + Ed25519 signature BEFORE decoding CBOR!
+        val parsed = ResQMeshFrames.parseAndVerifyControlFrame(crypto, raw, expectedDomain, trustedKeys)
+            .getOrElse { err ->
+                recordDrop("DROPPED_BAD_SIG", payload.fromRelayId, err.message ?: "sig_fail", nowMs, elapsedMs) {
+                    it.copy(droppedBadSig = it.droppedBadSig + 1)
+                }
+                return
+            }
+
+        var preview = "Verified ControlFrame"
+        var msgIdHex = ""
+        var createdSec = nowMs / 1000L
+        var expiresSec = createdSec + 3600L
+
+        when (frameType) {
+            ResQMeshFrames.FRAME_KEYSET -> {
+                val ks = ResQMeshFrames.decodeKeyset(parsed) ?: return
+                msgIdHex = ks.msgIdHex
+                createdSec = ks.issuedAtSec
+                expiresSec = ks.expiresAtSec
+                val updated = ring.applyKeyset(ks)
+                preview = "Verified KEYSET seq=${ks.keysetSeq}" + if (updated) " (applied)" else " (old/dup)"
+            }
+
+            ResQMeshFrames.FRAME_ALERT -> {
+                val alert = ResQMeshFrames.decodeAlert(parsed) ?: return
+                msgIdHex = alert.msgIdHex
+                createdSec = alert.createdAtSec
+                expiresSec = alert.expiresAtSec
+                preview = "Verified ALERT [${alert.severity.label}]: ${alert.title}"
+                repository.saveVerifiedAlert(expectedDomain, parsed.dedupHashHex, alert, nowMs)
+            }
+
+            ResQMeshFrames.FRAME_ACK -> {
+                val ack = ResQMeshFrames.decodeAck(parsed) ?: return
+                msgIdHex = ack.msgIdHex
+                createdSec = ack.issuedAtSec
+                expiresSec = ack.expiresAtSec
+                val matched = repository.applySignedAck(expectedDomain, ack)
+                preview = "Verified ACK (${ack.status.label})" + if (matched > 0) " — matched my SOS!" else ""
+            }
+        }
+
+        val res = repository.storeIncomingRelayFrame(
+            domainTag = expectedDomain,
+            frameType = frameType,
+            dedupHashHex = parsed.dedupHashHex,
+            msgIdHex = msgIdHex,
+            incomingHop = incomingHop,
+            newHopLimit = nextHop,
+            createdAtSec = createdSec,
+            expiresAtSec = expiresSec,
+            rawBytes = raw,
+            textPreview = preview,
+            fromRelayId = payload.fromRelayId,
+            nowMs = nowMs,
+            elapsedMs = elapsedMs,
+        )
+        if ((res.inserted || res.duplicate) && payload.fromEndpointId.isNotEmpty()) {
+            transport.send(payload.fromEndpointId, ResQMeshFrames.encodeReceipt(res.dedupHash, expectedDomain))
+        }
+        if (res.inserted && nextHop > 0) {
+            knownPeers.keys.filter { it != payload.fromEndpointId }.forEach { sendSyncSummary(it) }
+        }
+    }
+
+    private suspend fun recordDrop(
+        eventType: String,
+        peerRelayId: String,
+        detail: String,
+        nowMs: Long,
+        elapsedMs: Long,
+        updateStats: (EngineStats) -> EngineStats,
+    ) {
+        _stats.update(updateStats)
+        repository.recordMetric(eventType, peerRelayId = peerRelayId, detail = detail, nowMs = nowMs, elapsedMs = elapsedMs)
     }
 }

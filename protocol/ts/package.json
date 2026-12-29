@@ -1,0 +1,11 @@
+{
+  "name": "resqmesh-protocol-vectors-ts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node verify_vectors.ts"
+  },
+  "dependencies": {
+    "libsodium-wrappers": "0.8.4"
+  }
+}

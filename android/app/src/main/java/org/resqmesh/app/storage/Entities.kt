@@ -20,7 +20,7 @@ data class RelayFrameEntity(
     val hopLimit: Int,
     val initialHopLimit: Int,
     val msgIdHex: String,
-    val textPreview: String,
+    val textPreview: String, // Encrypted notice for relayed SOS (relays CANNOT read plaintext!)
     val createdAtSec: Long,
     val expiresAtSec: Long,
     val localReceivedAtMs: Long,
@@ -50,4 +50,46 @@ data class MetricEventEntity(
     val peerRelayId: String,
     val batteryPct: Int,
     val detail: String,
+)
+
+@Entity(
+    tableName = "verified_alerts",
+    indices = [Index(value = ["domainTag", "createdAtSec"])],
+)
+data class VerifiedAlertEntity(
+    @PrimaryKey
+    val dedupHash: String,
+    val domainTag: Int,
+    val alertSeq: Long,
+    val severityCode: Int,
+    val title: String,
+    val body: String,
+    val districtCode: String,
+    val lang: String,
+    val createdAtSec: Long,
+    val expiresAtSec: Long,
+    val signerKeyIdHex: String,
+    val verifiedAtMs: Long,
+)
+
+@Entity(
+    tableName = "own_sos_status",
+    indices = [Index(value = ["domainTag", "createdAtSec"]), Index(value = ["ackTokenHex"])],
+)
+data class OwnSosStatusEntity(
+    @PrimaryKey
+    val dedupHash: String,
+    val domainTag: Int,
+    val ackTokenHex: String,
+    val sosTypeCode: Int,
+    val injuryCode: Int,
+    val headcount: Int,
+    val textNote: String,
+    val locationSummary: String,
+    val statusStep: Int, // 1=Saved, 2=Handed to nearby phone, 3=Received (signed ACK), 4=Team, 5=Resolved
+    val createdAtSec: Long,
+    val expiresAtSec: Long,
+    val clockSuspect: Boolean,
+    val powElapsedMs: Long,
+    val ackNote: String,
 )
