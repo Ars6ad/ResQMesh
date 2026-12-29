@@ -3,23 +3,30 @@ import type { KeyStatus } from "../types.ts";
 
 interface KeyUnlockBarProps {
   status: KeyStatus;
+  keyMode: "worker" | "daemon";
   onUnlockDecryption: (privHex: string) => Promise<void>;
   onUnlockSigning: (seedHex: string) => Promise<void>;
+  onUnlockDaemon: (daemonToken: string, passphrase: string) => Promise<void>;
   onLockAll: () => Promise<void>;
 }
 
 /**
- * Unlocks synthetic district keys ONLY inside the Web Worker's memory.
- * Inputs clear immediately on submit. Never persisted to localStorage, cookies, or backend.
+ * Unlocks synthetic district keys via either:
+ * - Browser Web Worker RAM (MVP, test data only), OR
+ * - Local Control-Room Python Daemon (triage/daemon.py; zero private keys in browser).
  */
 export function KeyUnlockBar({
   status,
+  keyMode,
   onUnlockDecryption,
   onUnlockSigning,
+  onUnlockDaemon,
   onLockAll,
 }: KeyUnlockBarProps) {
   const [encInput, setEncInput] = useState("");
   const [signInput, setSignInput] = useState("");
+  const [daemonToken, setDaemonToken] = useState("");
+  const [daemonPass, setDaemonPass] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -51,10 +58,27 @@ export function KeyUnlockBar({
     }
   }
 
+  async function handleDaemonUnlock(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await onUnlockDaemon(daemonToken, daemonPass);
+      setDaemonPass("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to unlock local daemon");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="card key-bar" aria-label="In-memory synthetic key controls">
       <div className="key-bar-row">
         <div className="key-status">
+          <span className="pill pill-info">
+            Custody: {keyMode === "daemon" ? "Local Daemon (keys off browser)" : "Browser Web Worker (MVP test only)"}
+          </span>
           <span className={`pill ${status.decryptionUnlocked ? "pill-ok" : "pill-warn"}`}>
             Decrypt: {status.decryptionUnlocked ? `Unlocked (${status.encKeyIdHex})` : "Locked"}
           </span>
@@ -77,7 +101,7 @@ export function KeyUnlockBar({
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Paste synthetic X25519 private key (64 hex chars)"
+                placeholder="Web Worker: X25519 priv hex (64 chars)"
                 value={encInput}
                 onChange={(e) => setEncInput(e.target.value)}
                 aria-label="Synthetic X25519 decryption private key hex"
@@ -93,7 +117,7 @@ export function KeyUnlockBar({
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="Paste synthetic Ed25519 signing seed (64 hex chars)"
+                placeholder="Web Worker: Ed25519 seed hex (64 chars)"
                 value={signInput}
                 onChange={(e) => setSignInput(e.target.value)}
                 aria-label="Synthetic Ed25519 signing seed hex"
@@ -103,13 +127,39 @@ export function KeyUnlockBar({
               </button>
             </form>
           )}
+          {!status.decryptionUnlocked && !status.signingUnlocked && (
+            <form onSubmit={handleDaemonUnlock} className="inline-form">
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder="Local daemon token"
+                value={daemonToken}
+                onChange={(e) => setDaemonToken(e.target.value)}
+                aria-label="Local daemon token"
+              />
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder="Key bundle passphrase"
+                value={daemonPass}
+                onChange={(e) => setDaemonPass(e.target.value)}
+                aria-label="Key bundle passphrase"
+              />
+              <button
+                type="submit"
+                className="btn btn-secondary"
+                disabled={busy || !daemonToken.trim() || !daemonPass}
+              >
+                Use Local Daemon
+              </button>
+            </form>
+          )}
         </div>
       )}
 
       <p className="tiny muted">
-        Keys stay in Web Worker RAM only and are never sent to the backend or stored in browser
-        storage. For synthetic testing, see <code>protocol/vectors/phase3_vectors.json</code> and{" "}
-        <code>docs/PHASE5_TEST_STEPS.md</code>.
+        Web Worker mode keeps test keys in RAM only (never persisted). Local Daemon mode keeps keys
+        completely off the browser via <code>triage/daemon.py</code>.
       </p>
       {error && (
         <div className="error-box" role="alert">

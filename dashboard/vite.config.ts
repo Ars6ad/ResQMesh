@@ -33,6 +33,11 @@ export default defineConfig(({ mode }) => {
           target: proxyTarget,
           changeOrigin: false,
         },
+        // Optional proxy to local Control-Room Python Daemon (keys off browser).
+        "/daemon": {
+          target: env.VITE_DAEMON_PROXY_TARGET || "http://127.0.0.1:8090",
+          changeOrigin: false,
+        },
       },
     },
   };

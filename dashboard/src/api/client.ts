@@ -152,6 +152,17 @@ export async function assignTeam(
   });
 }
 
+export async function enrollMfa(): Promise<{ secret_b32: string; otpauth_uri: string }> {
+  return requestJson("/api/v1/auth/mfa/enroll", { method: "POST" });
+}
+
+export async function confirmMfa(totpCode: string): Promise<{ mfa_enabled: boolean }> {
+  return requestJson("/api/v1/auth/mfa/confirm", {
+    method: "POST",
+    body: JSON.stringify({ totp_code: totpCode.trim() }),
+  });
+}
+
 export async function fetchAuditLogs(): Promise<{ items: AuditEntry[] }> {
   return requestJson("/api/v1/audit?limit=50");
 }

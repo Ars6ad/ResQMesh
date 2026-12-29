@@ -3,7 +3,10 @@ import type { AlertDraft } from "../types.ts";
 
 interface AlertComposerProps {
   signingUnlocked: boolean;
-  onSendSignedAlert: (draft: AlertDraft) => Promise<{ dedupHashHex: string; serverSeq: number }>;
+  onSendSignedAlert: (
+    draft: AlertDraft,
+    reauth?: { totp?: string; password?: string },
+  ) => Promise<{ dedupHashHex: string; serverSeq: number }>;
 }
 
 const SEVERITY_LABELS: Record<1 | 2 | 3 | 4, string> = {
@@ -21,6 +24,7 @@ export function AlertComposer({ signingUnlocked, onSendSignedAlert }: AlertCompo
   const [body, setBody] = useState("");
   const [ttlHours, setTtlHours] = useState(6);
   const [alertSeq, setAlertSeq] = useState(1);
+  const [reauthTotp, setReauthTotp] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,15 +49,19 @@ export function AlertComposer({ signingUnlocked, onSendSignedAlert }: AlertCompo
     setError(null);
     setResult(null);
     try {
-      const res = await onSendSignedAlert({
-        severity,
-        districtCode: districtCode.trim(),
-        lang,
-        title: title.trim(),
-        body: body.trim(),
-        ttlHours,
-        alertSeq,
-      });
+      const res = await onSendSignedAlert(
+        {
+          severity,
+          districtCode: districtCode.trim(),
+          lang,
+          title: title.trim(),
+          body: body.trim(),
+          ttlHours,
+          alertSeq,
+        },
+        reauthTotp.trim() ? { totp: reauthTotp.trim() } : undefined,
+      );
+      setReauthTotp("");
       setResult(
         `Signed ALERT published to downlink queue (seq #${res.serverSeq}, hash ${res.dedupHashHex.slice(0, 12)}…).`,
       );
@@ -180,6 +188,17 @@ export function AlertComposer({ signingUnlocked, onSendSignedAlert }: AlertCompo
               onChange={(e) => setConfirmed(e.target.checked)}
             />
             I confirm this is a synthetic test alert and want to sign &amp; queue it for downlink.
+          </label>
+          <label className="field">
+            <span>Re-auth TOTP (required if MFA enabled)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="Fresh 6-digit code"
+              value={reauthTotp}
+              onChange={(e) => setReauthTotp(e.target.value)}
+            />
           </label>
           <div className="row-actions">
             <button

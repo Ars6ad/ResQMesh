@@ -18,6 +18,8 @@ interface HealthPanelProps {
   auditCheck: AuditVerifyResult | null;
   onCreateTeam: (name: string) => Promise<void>;
   onVerifyAudit: () => Promise<void>;
+  onEnrollMfa: () => Promise<{ secret_b32: string; otpauth_uri: string }>;
+  onConfirmMfa: (code: string) => Promise<void>;
   onRefresh: () => void;
 }
 
@@ -31,10 +33,41 @@ export function HealthPanel({
   auditCheck,
   onCreateTeam,
   onVerifyAudit,
+  onEnrollMfa,
+  onConfirmMfa,
   onRefresh,
 }: HealthPanelProps) {
   const [newTeamName, setNewTeamName] = useState("");
   const [teamMsg, setTeamMsg] = useState<string | null>(null);
+  const [mfaSecret, setMfaSecret] = useState<string | null>(null);
+  const [mfaUri, setMfaUri] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaMsg, setMfaMsg] = useState<string | null>(null);
+
+  async function handleStartMfa() {
+    setMfaMsg(null);
+    try {
+      const res = await onEnrollMfa();
+      setMfaSecret(res.secret_b32);
+      setMfaUri(res.otpauth_uri);
+    } catch (err) {
+      setMfaMsg(err instanceof Error ? err.message : "Could not start MFA enrollment");
+    }
+  }
+
+  async function handleConfirmMfa(e: FormEvent) {
+    e.preventDefault();
+    setMfaMsg(null);
+    try {
+      await onConfirmMfa(mfaCode);
+      setMfaSecret(null);
+      setMfaUri(null);
+      setMfaCode("");
+      setMfaMsg("TOTP MFA enabled on your account.");
+    } catch (err) {
+      setMfaMsg(err instanceof Error ? err.message : "Invalid TOTP code");
+    }
+  }
 
   async function handleAddTeam(e: FormEvent) {
     e.preventDefault();
@@ -92,6 +125,39 @@ export function HealthPanel({
             )}
           </>
         )}
+      </div>
+
+      <div className="card">
+        <h2>Two-Factor Authentication (TOTP MFA)</h2>
+        <p className="tiny muted">
+          Status: <strong>{user.mfa_enabled ? "Enabled" : "Not enabled"}</strong>
+        </p>
+        {!mfaSecret ? (
+          <button type="button" className="btn btn-secondary" onClick={handleStartMfa}>
+            {user.mfa_enabled ? "Rotate TOTP Secret" : "Enroll TOTP MFA"}
+          </button>
+        ) : (
+          <form onSubmit={handleConfirmMfa} className="stack">
+            <div className="notice-box tiny">
+              Add secret <code className="mono">{mfaSecret}</code> (URI: <code className="mono">{mfaUri}</code>)
+              to your authenticator app, then enter the 6-digit code to activate.
+            </div>
+            <div className="inline-form">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="6-digit TOTP code"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+              <button type="submit" className="btn btn-primary" disabled={mfaCode.trim().length !== 6}>
+                Confirm MFA
+              </button>
+            </div>
+          </form>
+        )}
+        {mfaMsg && <p className="tiny muted">{mfaMsg}</p>}
       </div>
 
       <div className="card">

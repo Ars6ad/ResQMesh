@@ -99,6 +99,11 @@ def test_daemon_encrypted_bundle_unlock_decrypt_sign_lock(tmp_path: Path):
     assert p_ack["frame_type"] == FRAME_ACK
     assert p_ack["body"][3] == 4
 
+    # Practice-domain frame MUST be rejected by daemon decrypt
+    prac_b64 = base64.b64encode(bytes.fromhex(VECTORS["control"]["practice_alert_frame_hex"])).decode()
+    prac_res = client.post("/daemon/v1/decrypt", json={"frames_b64": [prac_b64]}, headers=hdr).json()["results"]
+    assert prac_res[0]["ok"] is False
+
     # Lock wipes in-memory keys
     assert client.post("/daemon/v1/keys/lock", headers=hdr).json()["unlocked"] is False
     assert client.post("/daemon/v1/decrypt", json={"frames_b64": [sos_b64]}, headers=hdr).status_code == 409

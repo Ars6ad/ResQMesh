@@ -232,3 +232,26 @@ def test_upload_burst_rate_limit_and_login_captcha_hook(hardened_env):
         json={"email": "disp@east.local", "password": "DispStrong!123", "captcha_token": "valid-test-token"},
     )
     assert r_ok_cap.status_code in (200, 429)
+
+
+def test_brute_force_progressive_lockout_and_sqli_non_admin_audit_blocked(hardened_env):
+    client, _ = hardened_env
+    # 3 failed logins trigger progressive lockout delay (429 Account temporarily delayed)
+    assert client.post("/api/v1/auth/login", json={"email": "admin@east.local", "password": "bad1"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": "admin@east.local", "password": "bad2"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": "admin@east.local", "password": "bad3", "captcha_token": "valid-test-token"}).status_code == 401
+    locked = client.post("/api/v1/auth/login", json={"email": "admin@east.local", "password": "AdminStrong!123", "captcha_token": "valid-test-token"})
+    assert locked.status_code == 429
+    assert "retry-after" in {k.lower() for k in locked.headers.keys()}
+
+    # Non-admin dispatcher enrolled in MFA cannot read or verify audit logs (403)
+    r = client.post("/api/v1/auth/login", json={"email": "disp@east.local", "password": "DispStrong!123"})
+    csrf = r.json()["csrf_token"]
+    secret = client.post("/api/v1/auth/mfa/enroll", headers={"X-CSRF-Token": csrf}).json()["secret_b32"]
+    code = totp_code_for_step(secret, current_totp_step(int(time.time())))
+    assert client.post("/api/v1/auth/mfa/confirm", json={"totp_code": code}, headers={"X-CSRF-Token": csrf}).status_code == 200
+    assert client.get("/api/v1/audit").status_code == 403
+    assert client.get("/api/v1/audit/verify").status_code == 403
+
+    # SQL injection payload in URL/query/body is safely parameterized (returns 404, never 500)
+    assert client.get("/api/v1/sos/' OR '1'='1").status_code == 404

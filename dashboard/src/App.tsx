@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   assignTeam,
+  confirmMfa,
   createTeam,
+  enrollMfa,
   fetchAuditLogs,
   fetchDistrictUsers,
   fetchHealthMetrics,
@@ -14,6 +16,14 @@ import {
   publishControlFrame,
   verifyAuditChain,
 } from "./api/client.ts";
+import {
+  daemonDecryptBatch,
+  daemonLock,
+  daemonSignAck,
+  daemonSignAlert,
+  daemonUnlock,
+  setDaemonToken,
+} from "./api/daemonClient.ts";
 import { AlertComposer } from "./components/AlertComposer.tsx";
 import { HealthPanel } from "./components/HealthPanel.tsx";
 import { IncidentDetail } from "./components/IncidentDetail.tsx";
@@ -61,6 +71,8 @@ export function App() {
   const [loginBusy, setLoginBusy] = useState(false);
 
   const [tab, setTab] = useState<TabKey>("ops");
+  const [keyMode, setKeyMode] = useState<"worker" | "daemon">("worker");
+  const keyModeRef = useRef<"worker" | "daemon">("worker");
   const [keyStatus, setKeyStatus] = useState<KeyStatus>(EMPTY_KEY_STATUS);
   const [incidentsById, setIncidentsById] = useState<Map<string, SosIncident>>(() => new Map());
   const [cursor, setCursor] = useState(0);
@@ -100,10 +112,11 @@ export function App() {
   const decryptAndMerge = useCallback(
     async (rawItems: ApiSosCiphertextItem[]) => {
       if (rawItems.length === 0) return;
-      const outcomes = await cryptoRef.current!.decryptBatch(
-        rawItems.map((i) => ({ id: i.id, frameB64: i.frame_b64 })),
-        MIN_POW_BITS,
-      );
+      const reqItems = rawItems.map((i) => ({ id: i.id, frameB64: i.frame_b64 }));
+      const outcomes =
+        keyModeRef.current === "daemon"
+          ? await daemonDecryptBatch(reqItems, MIN_POW_BITS)
+          : await cryptoRef.current!.decryptBatch(reqItems, MIN_POW_BITS);
       const outcomeMap = new Map(outcomes.map((o) => [o.id, o]));
       setIncidentsById((prev) => {
         const next = new Map(prev);
@@ -116,7 +129,7 @@ export function App() {
               payload: out.payload,
               clockSuspectCombined: meta.clock_suspect || out.payload.clockUncertain,
             });
-          } else if (out?.locked) {
+          } else if ("locked" in (out ?? {}) && (out as { locked?: boolean }).locked) {
             next.set(meta.id, {
               meta,
               status: "locked",
@@ -231,7 +244,13 @@ export function App() {
 
   async function handleLogout() {
     await logout().catch(() => {});
+    if (keyModeRef.current === "daemon") {
+      await daemonLock();
+      setDaemonToken(null);
+    }
     const locked = await cryptoRef.current!.lockAndReset();
+    keyModeRef.current = "worker";
+    setKeyMode("worker");
     setKeyStatus(locked);
     setIncidentsById(new Map());
     setSelectedId(null);
@@ -245,6 +264,8 @@ export function App() {
   }
 
   async function handleUnlockDecryption(privHex: string) {
+    keyModeRef.current = "worker";
+    setKeyMode("worker");
     const status = await cryptoRef.current!.unlockDecryption(privHex);
     setKeyStatus(status);
     const existing = Array.from(incidentsById.values()).map((i) => i.meta);
@@ -252,12 +273,36 @@ export function App() {
   }
 
   async function handleUnlockSigning(seedHex: string) {
+    keyModeRef.current = "worker";
+    setKeyMode("worker");
     const status = await cryptoRef.current!.unlockSigning(seedHex);
     setKeyStatus(status);
   }
 
+  async function handleUnlockDaemon(token: string, passphrase: string) {
+    setDaemonToken(token);
+    try {
+      const status = await daemonUnlock(passphrase);
+      await cryptoRef.current!.lockAndReset();
+      keyModeRef.current = "daemon";
+      setKeyMode("daemon");
+      setKeyStatus(status);
+      const existing = Array.from(incidentsById.values()).map((i) => i.meta);
+      if (existing.length > 0) await decryptAndMerge(existing);
+    } catch (err) {
+      setDaemonToken(null);
+      throw err;
+    }
+  }
+
   async function handleLockAll() {
+    if (keyModeRef.current === "daemon") {
+      await daemonLock();
+      setDaemonToken(null);
+    }
     const locked = await cryptoRef.current!.lockAndReset();
+    keyModeRef.current = "worker";
+    setKeyMode("worker");
     setKeyStatus(locked);
     setIncidentsById((prev) => {
       const next = new Map<string, SosIncident>();
@@ -272,9 +317,15 @@ export function App() {
     });
   }
 
-  async function handleSendSignedAlert(draft: AlertDraft) {
-    const signed = await cryptoRef.current!.signAlert(draft);
-    const res = await publishControlFrame(signed.frameB64);
+  async function handleSendSignedAlert(
+    draft: AlertDraft,
+    reauth?: { totp?: string; password?: string },
+  ) {
+    const signed =
+      keyModeRef.current === "daemon"
+        ? await daemonSignAlert(draft)
+        : await cryptoRef.current!.signAlert(draft);
+    const res = await publishControlFrame(signed.frameB64, reauth);
     return { dedupHashHex: res.dedup_hash, serverSeq: res.server_seq };
   }
 
@@ -282,9 +333,19 @@ export function App() {
     draft: AckDraft,
     reauth?: { totp?: string; password?: string },
   ) {
-    const signed = await cryptoRef.current!.signAck(draft);
+    const signed =
+      keyModeRef.current === "daemon"
+        ? await daemonSignAck(draft)
+        : await cryptoRef.current!.signAck(draft);
     const res = await publishControlFrame(signed.frameB64, reauth);
     return { dedupHashHex: res.dedup_hash, serverSeq: res.server_seq };
+  }
+
+  async function handleConfirmMfa(code: string) {
+    const res = await confirmMfa(code);
+    if (res.mfa_enabled) {
+      setUser((prev) => (prev ? { ...prev, mfa_enabled: true, mfa_enrollment_required: false } : prev));
+    }
   }
 
   async function handleCreateTeam(name: string) {
@@ -409,8 +470,10 @@ export function App() {
           <main className="main-content">
             <KeyUnlockBar
               status={keyStatus}
+              keyMode={keyMode}
               onUnlockDecryption={handleUnlockDecryption}
               onUnlockSigning={handleUnlockSigning}
+              onUnlockDaemon={handleUnlockDaemon}
               onLockAll={handleLockAll}
             />
 
@@ -479,6 +542,8 @@ export function App() {
                 auditCheck={auditCheck}
                 onCreateTeam={handleCreateTeam}
                 onVerifyAudit={handleVerifyAudit}
+                onEnrollMfa={enrollMfa}
+                onConfirmMfa={handleConfirmMfa}
                 onRefresh={refreshHealth}
               />
             )}
